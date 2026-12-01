@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `examples/benchmark.html`: measures update latency, frame rate and upload cost for a simple and a complex scene, native or polyfilled (`?polyfillHIC`).
+
+### Changed
+- README rewritten around the polyfill, with screenshots, browser support and performance. Reference material moved to `docs/` (API, three.js guide, how it works, performance, examples).
+
+### Fixed
+- The three.js demos threw in Chromium builds whose native `texElementImage2D` takes 3 arguments (seen in 156 with HTML-in-Canvas enabled). They now check for the 6-argument form three.js r184 calls, and use the polyfill otherwise.
+
 ## [0.2.1] - 2026-12-02
 
 ### Added

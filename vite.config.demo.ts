@@ -27,6 +27,7 @@ const inputHtmls: Record<string, string> = {
     'webGL-text-input': resolve(__dirname, 'examples/webGL-text-input.html'),
     'complex-text': resolve(__dirname, 'examples/complex-text.html'),
     'pie-chart': resolve(__dirname, 'examples/pie-chart.html'),
+    'benchmark': resolve(__dirname, 'examples/benchmark.html'),
     'uninstall-test': resolve(__dirname, 'examples/uninstall-test.html'),
     'jelly-slider': resolve(__dirname, 'examples/webgpu-jelly-slider/index.html'),
     'webxr-vr': resolve(__dirname, 'examples/webxr-vr.html'),

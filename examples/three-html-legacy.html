@@ -103,7 +103,7 @@
 			// The HTMLTexture fallback reads snapshots with captureElementImage(), which
 			// returns a canvas only in the polyfill, so use it unless the browser still
 			// has the pre-Chromium 155 API this three.js version was written against.
-			if ( ! ( 'texElementImage2D' in WebGL2RenderingContext.prototype ) ) {
+			if ( WebGL2RenderingContext.prototype.texElementImage2D?.length !== 6 ) {
 
 				installHtmlInCanvasPolyfill( { force: true } );
 				info.innerHTML += '<br>Using the <a href="https://github.com/repalash/three-html-render" target="_blank">polyfill</a>: this three.js version needs the pre-Chromium 155 <a href="https://github.com/WICG/html-in-canvas" target="_blank">HTML-in-Canvas API</a>.';
