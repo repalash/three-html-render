@@ -238,12 +238,12 @@ getHtmlRenderer().invalidatePageStylesCss()  // re-collect page styles after a r
 
 Drop-in replacement for `THREE.HTMLTexture` (three.js >= 0.184).
 
-- **three.js >= 0.184:** this *is* the native class — re-exported unchanged. `texture.image === element`, and three.js's own `WebGLTextures.setTexture2D` handles the upload (via `texElementSubImage2D` on r188+, `texElementImage2D` on r184–r187).
+- **three.js >= 0.184:** this *is* the native class — re-exported unchanged. `texture.image === element`, and three.js's own `WebGLTextures.setTexture2D` handles the upload (via `texElementImage2D` on r184–r187, and `texElementSubImage2D` once mrdoob/three.js#34732 lands, expected in r188).
 - **three.js 0.150–0.183:** a fallback subclass. On every `paint` event from the parent canvas it calls `captureElementImage(element)` and assigns the resulting 2D canvas to `texture.image`. three.js's standard upload path handles it from there — `flipY`, colour space, state tracking all correct. The original element is kept in `texture._sourceElement` so the interaction managers can find it.
 
 Requirement on the fallback path: append the element to a `<canvas content="drawable">` **before** constructing the texture. (Native `HTMLTexture` auto-appends from inside three.js's upload branch; we can't hook that on older versions.)
 
-**three.js r184–r187 on Chromium 155+:** these versions use the pre-155 API (`layoutsubtree`, `texElementImage2D`), which Chromium 155+ no longer ships, so their `HTMLTexture` only works through the polyfill there. Force it when the browser lacks that API (r188+ uses the current API and needs only the usual check):
+**three.js r184–r187 on Chromium 155+:** these versions use the pre-155 API (`layoutsubtree`, `texElementImage2D`), which Chromium 155+ no longer ships, so their `HTMLTexture` only works through the polyfill there. Force it when the browser lacks that API (three.js versions with mrdoob/three.js#34732, expected in r188, use the current API and need only the usual check):
 
 ```js
 if ( ! ( 'texElementImage2D' in WebGL2RenderingContext.prototype ) ) {
@@ -326,7 +326,7 @@ Extra over the three.js version: backface culling — when a face's normal point
 | Android Chrome / WebView | Full | Polyfill |
 | Chrome 155+ with HTML-in-Canvas enabled | Native | Polyfill steps aside (`?polyfillHIC` forces it) |
 
-The HTML-in-Canvas API is a [WICG proposal](https://github.com/WICG/html-in-canvas) currently in developer trial in Chrome Canary, with an origin trial planned for Chrome M148–M151. This polyfill ensures your code works today and transparently uses the native fast-path the moment a browser ships it.
+The HTML-in-Canvas API is a [WICG proposal](https://github.com/WICG/html-in-canvas) implemented in Chromium (the API above from Chromium 155). This polyfill ensures your code works today and transparently uses the native fast-path the moment a browser ships it.
 
 ## Known limitations
 

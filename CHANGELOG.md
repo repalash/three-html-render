@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.0] - Unreleased
 
 ### Added
-- Chromium 155+ HTML-in-Canvas API ([WICG #174](https://github.com/WICG/html-in-canvas/issues/174), [#179](https://github.com/WICG/html-in-canvas/issues/179)), as used by three.js r188 (mrdoob/three.js#34732):
+- Chromium 155+ HTML-in-Canvas API ([WICG #174](https://github.com/WICG/html-in-canvas/issues/174), [#179](https://github.com/WICG/html-in-canvas/issues/179)), as used by three.js's `HTMLTexture` once mrdoob/three.js#34732 lands (expected in r188):
   - `<canvas content="drawable">` activates the polyfill (`layoutsubtree` still works); `HTMLCanvasElement.content` reflects it.
   - `WebGLRenderingContext.texElementSubImage2D(target, level, xoffset, yoffset, element, {sx, sy, swidth, sheight, width, height})`.
   - `GPUQueue.drawElementImageToTexture({source, sourceX, sourceY, sourceWidth, sourceHeight}, {texture, size, …})`.

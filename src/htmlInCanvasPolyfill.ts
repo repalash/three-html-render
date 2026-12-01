@@ -16,6 +16,10 @@ interface CanvasState {
     positionHost: () => void
     observers: (MutationObserver | ResizeObserver)[]
     cleanups: (() => void)[]
+    // Content MutationObserver and its handler, so the polyfill's own
+    // geometry style writes can be excluded from change detection.
+    contentObserver?: MutationObserver
+    handleMutations?: (muts: MutationRecord[]) => void
 }
 
 const CARET_BLINK_MS = 500
@@ -219,6 +223,20 @@ function cropAndScale(
     return out
 }
 
+// Runs a style write made by the polyfill itself without it being seen as a
+// content change: flushes (and handles) records queued before it, then drops
+// the records the write produced. Geometry is not part of the snapshot.
+function writeGeometryStyle(element: HTMLElement, write: () => void) {
+    const canvas = parentOverrides.get(element)
+    const state = canvas && STATES.get(canvas)
+    const obs = state?.contentObserver
+    if (!state || !obs) { write(); return }
+    const pending = obs.takeRecords()
+    if (pending.length) state.handleMutations!(pending)
+    write()
+    obs.takeRecords()
+}
+
 // Applies a canvas transform (element CSS px -> canvas CSS px) to the
 // element's DOM box, so the browser hit-tests it where it was drawn.
 function applyElementGeometry(element: HTMLElement, canvasTransform: DOMMatrix) {
@@ -226,14 +244,18 @@ function applyElementGeometry(element: HTMLElement, canvasTransform: DOMMatrix) 
     const values = m.toFloat64Array()
     for (let i = 0; i < values.length; i++) if (!Number.isFinite(values[i])) return
     elementGeometry.set(element, m)
-    element.style.transformOrigin = '0 0'
-    element.style.transform = m.toString()
+    writeGeometryStyle(element, () => {
+        element.style.transformOrigin = '0 0'
+        element.style.transform = m.toString()
+    })
 }
 
 function clearElementGeometryOf(element: HTMLElement) {
     if (!elementGeometry.delete(element)) return
-    element.style.removeProperty('transform')
-    element.style.removeProperty('transform-origin')
+    writeGeometryStyle(element, () => {
+        element.style.removeProperty('transform')
+        element.style.removeProperty('transform-origin')
+    })
 }
 
 function patchContext() {
@@ -798,7 +820,11 @@ function patchCanvasDOMMutations() {
         configurable: true,
         writable: true,
         value: function <T extends Node>(this: HTMLCanvasElement, node: T): T {
-            const s = STATES.get(this) || ensureState(this)
+            // Set up the state synchronously (the attribute MutationObserver is
+            // async), but only for a connected canvas: a detached one would get
+            // a host in <body> before it is ever inserted. The observer picks
+            // the canvas and its children up when it is inserted.
+            const s = STATES.get(this) || (this.isConnected ? ensureState(this) : null)
             if (s && isDrawableCanvas(this) && node instanceof HTMLElement) {
                 addChildToState(s, node)
                 return node
@@ -825,7 +851,11 @@ function patchCanvasDOMMutations() {
         configurable: true,
         writable: true,
         value: function <T extends Node>(this: HTMLCanvasElement, node: T, ref: Node | null): T {
-            const s = STATES.get(this) || ensureState(this)
+            // Set up the state synchronously (the attribute MutationObserver is
+            // async), but only for a connected canvas: a detached one would get
+            // a host in <body> before it is ever inserted. The observer picks
+            // the canvas and its children up when it is inserted.
+            const s = STATES.get(this) || (this.isConnected ? ensureState(this) : null)
             if (s && isDrawableCanvas(this) && node instanceof HTMLElement) {
                 addChildToState(s, node, ref)
                 return node
@@ -988,7 +1018,11 @@ function ensureState(canvas: HTMLCanvasElement): CanvasState | null {
         // know content="drawable" stack such a canvas like a positioned element,
         // so a host created before the canvas was inserted would end up under
         // it and never receive pointer events.
-        if (canvas.isConnected && (host.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING))
+        // Moving the host blurs anything focused inside it, so wait until
+        // focus leaves (focusout's pseudo-class change schedules a paint, which
+        // calls this again).
+        if (canvas.isConnected && (host.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && !host.contains(document.activeElement))
             document.body.appendChild(host)
         const r = canvas.getBoundingClientRect()
         host.style.left = (r.left + window.scrollX + canvas.clientLeft) + 'px'
@@ -1137,7 +1171,7 @@ function attachObservers(state: CanvasState) {
     resizeObs.observe(state.canvas)
     state.observers.push(resizeObs)
 
-    const mutationObs = new MutationObserver(muts => {
+    const handleMutations = (muts: MutationRecord[]) => {
         let any = false
         for (const m of muts) {
             let n: Node | null = m.target
@@ -1150,7 +1184,10 @@ function attachObservers(state: CanvasState) {
             }
         }
         if (any) schedulePaint(state, 'MutationObserver')
-    })
+    }
+    const mutationObs = new MutationObserver(handleMutations)
+    state.contentObserver = mutationObs
+    state.handleMutations = handleMutations
     mutationObs.observe(state.host, {childList: true, subtree: true, attributes: true, characterData: true})
     state.observers.push(mutationObs)
 }

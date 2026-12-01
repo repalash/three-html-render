@@ -102,7 +102,7 @@
 
 			// three.js r184–r187's HTMLTexture uses the pre-Chromium 155 HTML-in-Canvas
 			// API (layoutsubtree, texElementImage2D), which browsers no longer ship, so
-			// use the polyfill unless the browser still has it. On three.js r188+ this
+			// use the polyfill unless the browser still has it. With mrdoob/three.js#34732 (expected in r188) this
 			// is just: if ( ! ( 'requestPaint' in HTMLCanvasElement.prototype ) ).
 			if ( ! ( 'texElementImage2D' in WebGL2RenderingContext.prototype ) ) {
 
@@ -118,7 +118,7 @@
 			async function init() {
 
 				renderer = new THREE.WebGPURenderer( { antialias: true } );
-				renderer.domElement.setAttribute( 'content', 'drawable' );    // CHANGED (three.js r188+ sets this itself)
+				renderer.domElement.setAttribute( 'content', 'drawable' );    // CHANGED (three.js with mrdoob/three.js#34732 sets this itself)
 				await renderer.init();
 
 				renderer.toneMapping = THREE.NeutralToneMapping;
