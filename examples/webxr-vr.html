@@ -17,7 +17,9 @@
 </script>
 <script type="module">
   import { installHtmlInCanvasPolyfill } from '/src/htmlInCanvasPolyfill.ts';
-  installHtmlInCanvasPolyfill();
+  // three.js r184–r187's HTMLTexture needs the pre-Chromium 155 API
+  // (texElementImage2D), so force the polyfill unless the browser still has it.
+  if (!('texElementImage2D' in WebGL2RenderingContext.prototype)) installHtmlInCanvasPolyfill({force: true});
 </script>
 <style>
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -305,7 +307,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { VRButton } from 'three/examples/jsm/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/examples/jsm/webxr/XRControllerModelFactory.js';
 import { InteractiveGroup } from 'three/examples/jsm/interactive/InteractiveGroup.js';
-import { ThreeHTMLRenderer } from '/src/threeHTMLRenderer.ts';
+import { HTMLTexture } from '/src/htmlTexture.ts';
+import { InteractionManager } from '/src/interactionManager.ts';
 
 // ── Scene setup ──
 const canvas = document.getElementById('canvas');
@@ -372,9 +375,9 @@ function createGlassPanel(w, h) {
   return new THREE.Mesh(geo, mat);
 }
 
-// ── HTML renderer ──
-const htmlRenderer = new ThreeHTMLRenderer();
-htmlRenderer.connect(canvas, camera, renderer);
+// ── HTML → three.js wiring ──
+const interactions = new InteractionManager();
+interactions.connect(renderer, camera);
 
 // ── Place panels in semicircle ──
 const panelElements = [
@@ -399,8 +402,11 @@ panelElements.forEach((el, i) => {
   );
   mesh.lookAt(0, PANEL_Y, 0);
 
+  mesh.material.map = new HTMLTexture(el);
+  mesh.material.needsUpdate = true;
+
   group.add(mesh);
-  htmlRenderer.addObject(el, mesh);
+  interactions.add(mesh);
   panelMeshes.push({ mesh, element: el });
 });
 
@@ -484,7 +490,7 @@ renderer.setAnimationLoop(() => {
   canvas.requestPaint();
   if (!renderer.xr.isPresenting) {
     controls.update();
-    htmlRenderer.update();
+    interactions.update();
   }
   renderer.render(scene, camera);
 });

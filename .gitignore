@@ -36,3 +36,4 @@ compose.dev.yaml
 scripts/
 html-in-canvas/
 *.zip
+sessions.txt

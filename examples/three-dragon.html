@@ -307,20 +307,27 @@
 
 <script type="module">
     import {installHtmlInCanvasPolyfill, getHtmlRenderer} from '/src/htmlInCanvasPolyfill.ts'
-    installHtmlInCanvasPolyfill()
+    // three.js r184–r187's HTMLTexture needs the pre-Chromium 155 API
+    // (texElementImage2D), so force the polyfill unless the browser still has it.
+    if (!('texElementImage2D' in WebGL2RenderingContext.prototype)) installHtmlInCanvasPolyfill({force: true})
 
     import {sketch} from '/src/codrops-sample.js'
-    import {ThreeHTMLRenderer} from '/src/threeHTMLRenderer.ts'
+    import {HTMLTexture} from '/src/htmlTexture.ts'
+    import {InteractionManager} from '/src/interactionManager.ts'
 
     const threeCanvas = document.getElementById('canvas')
     const {resize: resizeThree, camera, bgMesh, render, renderer: threeRenderer, scene: threeScene} = sketch({canvas: threeCanvas})
-    const htmlRenderer = new ThreeHTMLRenderer()
-    htmlRenderer.connect(threeCanvas, camera, threeRenderer)
 
     const hpage = document.getElementById('hpage')
     hpage.style.width = '1024px'
     hpage.style.height = '1024px'
-    htmlRenderer.addObject(hpage, bgMesh)
+
+    bgMesh.material.map = new HTMLTexture(hpage)
+    bgMesh.material.needsUpdate = true
+
+    const interactions = new InteractionManager()
+    interactions.connect(threeRenderer, camera)
+    interactions.add(bgMesh)
 
     function resize() {
         resizeThree({
@@ -336,10 +343,13 @@
 
     function animate() {
         requestAnimationFrame(animate)
-        htmlRenderer.update()
+        threeCanvas.requestPaint()            // catch CSS animation & scroll frames
+        interactions.update()
         render()
     }
-    animate()
+    // Defer the first frame by one rAF so the polyfill's initial snapshot
+    // lands before three.js tries to upload the HTMLTexture.
+    requestAnimationFrame(animate)
 
     if (window.__HTML_IN_CANVAS_POLYFILL__) {
         const wrapper = document.createElement('div')

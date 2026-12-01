@@ -12,10 +12,6 @@
       "types": "./dist/htmlInCanvasPolyfill.d.ts",
       "import": "./dist/polyfill.mjs"
     },
-    "./renderer": {
-      "types": "./dist/threeHTMLRenderer.d.ts",
-      "import": "./dist/renderer.js"
-    },
     "./polyfill": {
       "types": "./dist/htmlInCanvasPolyfill.d.ts",
       "import": "./dist/polyfill.mjs"
