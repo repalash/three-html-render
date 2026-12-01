@@ -1,4 +1,4 @@
-import {HtmlRenderer, floorSubpixelLayout} from './htmlRenderer'
+import {HtmlRenderer, floorSubpixelLayout, hasDrawableRunningAnimation} from './htmlRenderer'
 
 export interface PolyfillOptions {
     pageStyles?: string
@@ -12,6 +12,8 @@ interface CanvasState {
     dirty: Set<HTMLElement>
     onpaint: ((e: Event) => void) | null
     rafHandle: number
+    // Pending animation-driven repaint (see schedulePaint).
+    animTimer: ReturnType<typeof setTimeout> | 0
     caretBlinkInterval: ReturnType<typeof setInterval> | null
     positionHost: () => void
     observers: (MutationObserver | ResizeObserver)[]
@@ -1058,7 +1060,7 @@ function ensureState(canvas: HTMLCanvasElement): CanvasState | null {
 
     const state: CanvasState = {
         canvas, host, children, dirty,
-        onpaint: null, rafHandle: 0, caretBlinkInterval: null, positionHost, observers, cleanups: [],
+        onpaint: null, rafHandle: 0, animTimer: 0, caretBlinkInterval: null, positionHost, observers, cleanups: [],
     }
 
     attachHostListeners(host, state)
@@ -1222,6 +1224,10 @@ function teardownCanvasState(state: CanvasState) {
         cancelAnimationFrame(state.rafHandle)
         state.rafHandle = 0
     }
+    if (state.animTimer) {
+        clearTimeout(state.animTimer)
+        state.animTimer = 0
+    }
     if (state.caretBlinkInterval) {
         clearInterval(state.caretBlinkInterval)
         state.caretBlinkInterval = null
@@ -1260,9 +1266,11 @@ function schedulePaint(state: CanvasState, _caller?: string) {
         const changed = Array.from(state.dirty)
         state.dirty.clear()
 
+        const rasterStart = performance.now()
         if (changed.length) {
             await Promise.all(changed.map(rasterizeOne))
         }
+        const rasterMs = performance.now() - rasterStart
 
         if (!STATES.has(state.canvas)) return
 
@@ -1272,21 +1280,26 @@ function schedulePaint(state: CanvasState, _caller?: string) {
         catch (e) { console.error('[html-in-canvas polyfill] onpaint threw', e) }
         state.canvas.dispatchEvent(ev)
 
-        // CSS animations and transitions don't touch the DOM, so nothing else
-        // tells us they changed the element. Like native, repaint the animated
-        // children every frame while they run.
+        // CSS animations don't touch the DOM, so nothing else tells us they
+        // changed the element: keep repainting children with an animation the
+        // snapshot can show, while the canvas is on screen. Wait at least as
+        // long as the last rasterization took, so heavy content repaints less
+        // often instead of starving the page (rasterMs includes waiting for the
+        // SVG decode, so anything under a frame repaints every frame).
+        if (!state.canvas.isConnected || !state.canvas.getClientRects().length) return
         let animating = false
         for (const c of state.children) {
-            if (hasRunningAnimation(c)) { state.dirty.add(c); animating = true }
+            if (hasDrawableRunningAnimation(c)) { state.dirty.add(c); animating = true }
         }
-        if (animating) schedulePaint(state, 'animation')
+        if (!animating || state.animTimer) return
+        if (rasterMs < 16) { schedulePaint(state, 'animation'); return }
+        state.animTimer = setTimeout(() => {
+            state.animTimer = 0
+            if (STATES.has(state.canvas)) schedulePaint(state, 'animation')
+        }, rasterMs)
     })
 }
 
-function hasRunningAnimation(el: HTMLElement): boolean {
-    if (typeof el.getAnimations !== 'function') return false
-    return el.getAnimations({subtree: true}).some(a => a.playState === 'running')
-}
 
 async function rasterizeOne(el: HTMLElement) {
     try {

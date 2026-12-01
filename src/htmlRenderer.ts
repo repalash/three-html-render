@@ -359,15 +359,42 @@ function escapeXmlAttr(s: string): string {
         .replace(/>/g, '&gt;')
 }
 
+// The one kind of animation a snapshot can show: a single CSS animation on the
+// element itself, on the document timeline. It is drawn by offsetting
+// animation-delay in the clone (see writeDynamicStateInline). Transitions jump
+// to their end state, and Web Animations, pseudo-element, scroll-driven and
+// multiple animations are not drawn at all.
+export function drawableAnimationOf(el: Element): CSSAnimation | null {
+    if (typeof el.getAnimations !== 'function') return null
+    const animations = el.getAnimations()
+    if (animations.length !== 1) return null
+    const anim = animations[0]
+    if (typeof CSSAnimation === 'undefined' || !(anim instanceof CSSAnimation)) return null
+    if (anim.timeline !== document.timeline) return null
+    const effect = anim.effect as KeyframeEffect | null
+    if (!effect || effect.target !== el || effect.pseudoElement) return null
+    return anim
+}
+
+/** Whether `root` or a descendant has a running animation a snapshot can show. */
+export function hasDrawableRunningAnimation(root: HTMLElement): boolean {
+    if (typeof root.getAnimations !== 'function') return false
+    for (const anim of root.getAnimations({subtree: true})) {
+        if (anim.playState !== 'running') continue
+        const target = (anim.effect as KeyframeEffect | null)?.target
+        if (target && drawableAnimationOf(target) === anim) return true
+    }
+    return false
+}
+
 function writeDynamicStateInline(src: HTMLElement, dst: HTMLElement) {
     if (src.scrollLeft !== 0 || src.scrollTop !== 0) {
         dst.style.setProperty('--scroll-left', -src.scrollLeft + 'px')
         dst.style.setProperty('--scroll-top', -src.scrollTop + 'px')
     }
 
-    const animations = src.getAnimations()
-    if (animations.length !== 1) return
-    const anim = animations[0]
+    const anim = drawableAnimationOf(src)
+    if (!anim) return
     const timeMs = typeof anim.currentTime === 'number' ? anim.currentTime : 0
     const delayStr = getComputedStyle(src).animationDelay
     const delaySec = delayStr.endsWith('ms')
@@ -642,7 +669,11 @@ function freezeResolvedTextMetrics(src: HTMLElement, dst: HTMLElement) {
         for (const prop of VERTICAL_PROPS) {
             const v = parseFloat(cs[prop])
             if (isNaN(v)) continue
-            dstAll[i].style[prop] = (v % 1 !== 0) ? Math.floor(v) + 'px' : cs[prop]
+            // Box heights stay exact, like the live element (which is no longer
+            // floored); flooring only the clone would shift what is drawn
+            // against where the browser hit-tests.
+            const exact = prop === 'height' || prop === 'minHeight' || prop === 'maxHeight'
+            dstAll[i].style[prop] = (v % 1 !== 0 && !exact) ? Math.floor(v) + 'px' : cs[prop]
         }
     }
 }
