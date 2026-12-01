@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Demos use the Chromium 155+ API (`content="drawable"`, `drawable`, `texElementSubImage2D`, `drawElementImageToTexture`, `updateElementGeometry`) and run natively on Chrome 155+ as well as through the polyfill. Demos on three.js r184–r187 (whose `HTMLTexture` needs the pre-155 API) force the polyfill when the browser lacks that API. The non-AR preview of `webxr-ar` is now interactive.
-- `ThreeHTMLRenderer` (deprecated) uploads with `texElementSubImage2D` when available, so it works natively on Chromium 155+ with any three.js version, and positions elements with `updateElementGeometry`.
+- `ThreeHTMLRenderer` (deprecated) uploads with `texElementSubImage2D` when available (with `WebGLRenderer`), so it works natively on Chromium 155+ with any three.js version, and positions elements with `updateElementGeometry`. It moves each element into the canvas itself, and the texture it creates is a plain `Texture` (RGBA8, linear filtering, no mipmaps).
 - `InteractionManager`, `RaycastInteractionManager` and `InteractionManagerStandalone` position elements with `canvas.updateElementGeometry()` when available, falling back to a CSS transform.
 - Package: `three` removed from `devDependencies` (peer dep kept). Demos load three from CDN via `<script type="importmap">`. A `html-importmap-sync` Vite plugin mirrors the map at resolve time for `npm run dev`.
 - `HtmlOverlayRendererStandalone` → `InteractionManagerStandalone` (file, class, export path all renamed).

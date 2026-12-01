@@ -18,7 +18,7 @@ export class ThreeHTMLRenderer {
         this.overlayRenderer = new HtmlOverlayRenderer()
 
         // Only manage opacity for selection when running under the polyfill.
-        // Native Canary needs elements visible for texElementImage2D rasterization.
+        // Natively the element's opacity is part of what gets captured.
         if ((window as any).__HTML_IN_CANVAS_POLYFILL__) {
             document.addEventListener('selectionchange', () => {
                 const selection = window.getSelection()
@@ -85,7 +85,9 @@ export class ThreeHTMLRenderer {
             // texture we allocate at the snapshot's default size. Works with
             // any three.js version, unlike three r184–r187's HTMLTexture,
             // which needs the pre-155 API.
-            if (typeof gl.texElementSubImage2D === 'function') {
+            // WebGLRenderer only: WebGPURenderer has no `properties` (and no
+            // context before init()), so it keeps the HTMLTexture path below.
+            if (typeof gl?.texElementSubImage2D === 'function' && (renderer as any).properties) {
                 if (!texture) {
                     texture = new Texture()
                     texture.minFilter = 1006 // LinearFilter
@@ -106,7 +108,7 @@ export class ThreeHTMLRenderer {
                 continue
             }
 
-            if ('texElementImage2D' in gl) {
+            if (gl && 'texElementImage2D' in gl) {
                 if (!texture) {
                     texture = new Texture()
                     texture.minFilter = 1006 // LinearFilter
@@ -149,6 +151,9 @@ export class ThreeHTMLRenderer {
     }
 
     private _uploadElement(renderer: WebGLRenderer, gl: any, canvas: HTMLCanvasElement, texture: Texture, element: HTMLElement) {
+        // three's HTMLTexture used to move the element into the canvas on its
+        // first upload; this path has to do it itself.
+        if (element.parentNode !== canvas) canvas.appendChild(element)
         let size: {width: number, height: number}
         try {
             size = (canvas as any).getElementImageDefaultSize(element)

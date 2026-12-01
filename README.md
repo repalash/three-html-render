@@ -184,7 +184,7 @@ The polyfill implements the [WICG HTML-in-Canvas](https://github.com/WICG/html-i
 | API                                                          | Target                     | Description                                                                                       |
 |--------------------------------------------------------------|----------------------------|---------------------------------------------------------------------------------------------------|
 | `content="drawable"` / `canvas.content`                      | `HTMLCanvasElement`        | Opts canvas children into layout and drawing                                                      |
-| `drawable`                                                   | canvas children            | Marks an element as drawable (not enforced by the polyfill)                                       |
+| `drawable`                                                   | canvas children            | Marks an element as drawable. Native Chromium requires it on every child it draws or positions; the polyfill doesn't check |
 | `onpaint` / `paint` event                                    | `HTMLCanvasElement`        | Fired when children need re-rendering, with `changedElements`                                     |
 | `requestPaint()`                                             | `HTMLCanvasElement`        | Request a paint event on the next frame                                                           |
 | `captureElementImage(element)`                               | `HTMLCanvasElement`        | Snapshot of a child element (accepted wherever an `ElementImage` is)                              |

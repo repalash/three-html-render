@@ -123,9 +123,14 @@ export function uninstallHtmlInCanvasPolyfill() {
 }
 
 function requireState(canvas: HTMLCanvasElement, element: HTMLElement): CanvasState {
-    const state = STATES.get(canvas) || ensureState(canvas)
-    if (!state)
-        throw new DOMException('canvas is not content="drawable" (or [layoutsubtree])', 'InvalidStateError')
+    // A detached canvas has no paint record (native throws too); don't give
+    // it a host in <body> before it is inserted.
+    const state = STATES.get(canvas) || (canvas.isConnected ? ensureState(canvas) : null)
+    if (!state) {
+        throw new DOMException(isDrawableCanvas(canvas)
+            ? 'canvas is not in the document'
+            : 'canvas is not content="drawable" (or [layoutsubtree])', 'InvalidStateError')
+    }
     if (!state.children.has(element))
         throw new DOMException('element is not a direct child of the canvas', 'InvalidStateError')
     return state
@@ -192,14 +197,20 @@ function requireSnapshot(source: unknown, api: string): Snapshot {
 // pixels (canvas.width / clientWidth), independent of devicePixelRatio.
 function canvasGridScale(element: HTMLElement): [number, number] {
     const canvas = parentOverrides.get(element)
-    if (!canvas) {
+    const scale = canvas && layoutGridScale(canvas)
+    if (!scale) {
         const dpr = Math.max(1, renderer.pixelRatio)
         return [dpr, dpr]
     }
-    return [
-        canvas.width / Math.max(1, canvas.clientWidth),
-        canvas.height / Math.max(1, canvas.clientHeight),
-    ]
+    return scale
+}
+
+// canvas.width / clientWidth, or null while the canvas has no layout box
+// (display:none, detached): dividing by a 1px stand-in would give sizes in
+// the hundreds of thousands.
+function layoutGridScale(canvas: HTMLCanvasElement): [number, number] | null {
+    if (!canvas.clientWidth || !canvas.clientHeight) return null
+    return [canvas.width / canvas.clientWidth, canvas.height / canvas.clientHeight]
 }
 
 // Source rects (sx/sy/swidth/sheight, sourceX/…) are in the element's CSS
@@ -287,7 +298,8 @@ function drawElementImage(
 ): DOMMatrix | undefined {
     let options: DrawElementImageOptions | undefined
     const last = args[args.length - 1]
-    if (args.length && last !== null && typeof last === 'object') options = args.pop()
+    // A trailing options object, or an explicit undefined/null for it.
+    if (args.length && (last == null || typeof last === 'object')) options = args.pop() ?? undefined
 
     const canvas = this.canvas as HTMLCanvasElement
     const element = resolveElement(source, 'drawElementImage')
@@ -302,6 +314,7 @@ function drawElementImage(
     let dx: number, dy: number, dw: number | undefined, dh: number | undefined
     switch (args.length) {
     case 2: [dx, dy] = args; break
+    case 3: [dx, dy, dw] = args; break // accepted by 0.1.x
     case 4: [dx, dy, dw, dh] = args; break
     case 6: [sx, sy, sw, sh, dx, dy] = args; break
     case 8: [sx, sy, sw, sh, dx, dy, dw, dh] = args; break
@@ -580,8 +593,14 @@ function copyElementImageToTexture(
 }
 
 let resizeScratchCanvas: HTMLCanvasElement | null = null
+// Resizing a canvas past the browser's limit loses its 2D context for good,
+// which would blank every later scaled upload, so refuse such sizes.
+const MAX_SCRATCH_SIZE = 16384
 function getResizeScratchCanvas(w: number, h: number): HTMLCanvasElement {
-    if (!resizeScratchCanvas) resizeScratchCanvas = document.createElement('canvas')
+    if (!(w >= 1 && h >= 1 && w <= MAX_SCRATCH_SIZE && h <= MAX_SCRATCH_SIZE))
+        throw new DOMException(`html-in-canvas polyfill: copy size ${w}x${h} is out of range`, 'IndexSizeError')
+    if (!resizeScratchCanvas || (resizeScratchCanvas.getContext('2d') as any)?.isContextLost?.())
+        resizeScratchCanvas = document.createElement('canvas')
     if (resizeScratchCanvas.width !== w) resizeScratchCanvas.width = w
     if (resizeScratchCanvas.height !== h) resizeScratchCanvas.height = h
     return resizeScratchCanvas
@@ -606,7 +625,9 @@ function getElementTransform(
     const element = resolveElement(source, 'getElementTransform')
     requireState(canvas, element)
 
-    if (drawTransform === undefined) {
+    // The 2-arg form is legacy; on content="drawable" canvases native ignores
+    // drawTransform and returns the current geometry.
+    if (drawTransform === undefined || usesModernApi(canvas)) {
         const current = elementGeometry.get(element)
         return current ? DOMMatrix.fromMatrix(current) : new DOMMatrix()
     }
@@ -634,8 +655,9 @@ let warnedCanvasClip = false
 function updateElementGeometry(
     this: HTMLCanvasElement,
     source: HTMLElement | HTMLCanvasElement,
-    options: UpdateElementGeometryOptions = {},
+    options?: UpdateElementGeometryOptions | null,
 ): void {
+    options = options ?? {}
     const element = resolveElement(source, 'updateElementGeometry')
     requireState(this, element)
     if (options.canvasClip && !warnedCanvasClip) {
@@ -667,9 +689,12 @@ function getElementImageDefaultSize(
     const element = resolveElement(source, 'getElementImageDefaultSize')
     requireState(this, element)
     const snap = requireSnapshot(element, 'getElementImageDefaultSize')
-    const gx = this.width / Math.max(1, this.clientWidth)
-    const gy = this.height / Math.max(1, this.clientHeight)
-    return {width: snap.cssW * gx, height: snap.cssH * gy}
+    const scale = layoutGridScale(this)
+    if (!scale) {
+        throw new DOMException(
+            'getElementImageDefaultSize: the canvas has no layout box (hidden or detached)', 'InvalidStateError')
+    }
+    return {width: snap.cssW * scale[0], height: snap.cssH * scale[1]}
 }
 
 function patchCanvasElement() {
@@ -1021,7 +1046,7 @@ function ensureState(canvas: HTMLCanvasElement): CanvasState | null {
         // Moving the host blurs anything focused inside it, so wait until
         // focus leaves (focusout's pseudo-class change schedules a paint, which
         // calls this again).
-        if (canvas.isConnected && (host.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING)
+        if (document.body.contains(canvas) && (host.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING)
             && !host.contains(document.activeElement))
             document.body.appendChild(host)
         const r = canvas.getBoundingClientRect()
