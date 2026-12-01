@@ -137,7 +137,6 @@
 
     const buffers = initBuffers(gl);
     const texture = loadTexture(gl);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 
     render_context = {gl, program: programInfo, buffers, texture};
     requestAnimationFrame(render);
