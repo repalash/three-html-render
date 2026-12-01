@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - Unreleased
+
+### Fixed
+- CSS animations and transitions inside canvas children froze between repaints (e.g. the swinging image in three.js's `*_materials_texture_html` examples paused and jumped). Animated children are now repainted every frame while an animation or transition runs, like native. 0.1.x and earlier 0.2.0 builds only looked smooth because per-frame transform writes happened to trigger repaints.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

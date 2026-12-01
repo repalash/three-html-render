@@ -1271,7 +1271,21 @@ function schedulePaint(state: CanvasState, _caller?: string) {
         try { state.onpaint?.call(state.canvas, ev) }
         catch (e) { console.error('[html-in-canvas polyfill] onpaint threw', e) }
         state.canvas.dispatchEvent(ev)
+
+        // CSS animations and transitions don't touch the DOM, so nothing else
+        // tells us they changed the element. Like native, repaint the animated
+        // children every frame while they run.
+        let animating = false
+        for (const c of state.children) {
+            if (hasRunningAnimation(c)) { state.dirty.add(c); animating = true }
+        }
+        if (animating) schedulePaint(state, 'animation')
     })
+}
+
+function hasRunningAnimation(el: HTMLElement): boolean {
+    if (typeof el.getAnimations !== 'function') return false
+    return el.getAnimations({subtree: true}).some(a => a.playState === 'running')
 }
 
 async function rasterizeOne(el: HTMLElement) {
