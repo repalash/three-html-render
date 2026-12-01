@@ -8,7 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.2.1] - Unreleased
 
 ### Fixed
-- CSS animations and transitions inside canvas children froze between repaints (e.g. the swinging image in three.js's `*_materials_texture_html` examples paused and jumped). Animated children are now repainted every frame while an animation or transition runs, like native. 0.1.x and earlier 0.2.0 builds only looked smooth because per-frame transform writes happened to trigger repaints.
+- CSS animations and transitions inside canvas children froze between repaints (e.g. the swinging image in three.js's `*_materials_texture_html` examples paused and jumped). Animated children are now repainted every frame while an animation or transition runs, like native. With three.js r184–r187, 0.1.x only looked smooth because the per-frame transform writes of three's InteractionManager happened to trigger repaints.
+- Firefox: three.js's `*_materials_texture_html` examples were cut off at the bottom (the button was outside the texture). Attaching a child wrote its computed height inline, freezing it before the image inside had loaded. The live DOM no longer gets `height`/`min-height`/`max-height` written; font sizes, line heights, margins, padding and borders are still floored.
+- Snapshots are cloned into an inert document, so cloned `<img>`s don't start loads in the page (which delayed its `load` event, indefinitely while an animated child repainted every frame) and custom elements aren't constructed. Failed image fetches are remembered for 10 s and warned about once, instead of refetched on every rasterization.
 
 ## [0.2.0] - 2026-12-01
 

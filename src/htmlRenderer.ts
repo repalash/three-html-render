@@ -189,8 +189,15 @@ interface RendererEntry {
     lastSvg?: string
 }
 
+// Clones go into a document with no browsing context: a clone made in the
+// live document starts loading its <img>s (and constructs custom elements),
+// and those loads delay the page's load event. With animated children being
+// re-rasterized every frame, that load event would never fire.
+let inertDocument: Document | null = null
+
 async function prepareClone(node: HTMLElement): Promise<HTMLElement> {
-    const clone = node.cloneNode(true) as HTMLElement
+    if (!inertDocument) inertDocument = document.implementation.createHTMLDocument('')
+    const clone = inertDocument.importNode(node, true) as HTMLElement
     syncFormState(node, clone)
     freezeResolvedTextMetrics(node, clone)
     clone.style.removeProperty('transform')
@@ -604,9 +611,16 @@ function injectPageSelection(rootSrc: HTMLElement, rootDst: HTMLElement) {
 
 const VERTICAL_PROPS = ['fontSize', 'lineHeight', 'height', 'minHeight', 'maxHeight', 'marginTop', 'marginBottom', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'] as const
 
+// The live DOM gets everything but the box heights: computed `height` is
+// already resolved, so writing it back inline would freeze an auto height at
+// whatever it was when the element was attached (e.g. before an <img> loads,
+// which then overflows and gets cut off). The snapshot clone still gets all of
+// VERTICAL_PROPS, resolved at each rasterization.
+const LIVE_VERTICAL_PROPS = VERTICAL_PROPS.filter(p => p !== 'height' && p !== 'minHeight' && p !== 'maxHeight')
+
 function floorVerticalDimensions(el: HTMLElement) {
     const cs = getComputedStyle(el)
-    for (const prop of VERTICAL_PROPS) {
+    for (const prop of LIVE_VERTICAL_PROPS) {
         const v = parseFloat(cs[prop])
         if (isNaN(v)) continue
         if (v % 1 !== 0) el.style[prop] = Math.floor(v) + 'px'
@@ -651,11 +665,16 @@ function fetchAsDataUrl(url: string): Promise<string> {
             fr.readAsDataURL(blob)
         }))
     dataUrlCache.set(url, p)
+    // Keep a failure for a while instead of refetching it on every
+    // rasterization (every frame while an animation runs).
     p.catch(() => {
-        if (dataUrlCache.get(url) === p) dataUrlCache.delete(url)
+        setTimeout(() => { if (dataUrlCache.get(url) === p) dataUrlCache.delete(url) }, FAILED_FETCH_RETRY_MS)
     })
     return p
 }
+
+const FAILED_FETCH_RETRY_MS = 10_000
+const warnedImageUrls = new Set<string>()
 
 async function inlineExternalImages(root: HTMLElement): Promise<void> {
     const imgs = Array.from(root.querySelectorAll('img'))
@@ -666,7 +685,10 @@ async function inlineExternalImages(root: HTMLElement): Promise<void> {
             const abs = new URL(src, document.baseURI).href
             img.setAttribute('src', await fetchAsDataUrl(abs))
         } catch (e) {
-            console.warn('[HtmlRenderer] failed to inline img', src, e)
+            if (!warnedImageUrls.has(src)) {
+                warnedImageUrls.add(src)
+                console.warn('[HtmlRenderer] failed to inline img', src, e)
+            }
             img.removeAttribute('src')
         }
     }))
