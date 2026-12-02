@@ -21,6 +21,9 @@ interface CanvasState {
     rafHandle: number
     // Pending animation-driven repaint (see schedulePaint).
     animTimer: ReturnType<typeof setTimeout> | 0
+    // 'frame': the ~30 fps cap before the next animation repaint; 'check': a
+    // cheap re-check for paused/undrawable animations, which any paint replaces.
+    animTimerKind: 'frame' | 'check'
     caretBlinkInterval: ReturnType<typeof setInterval> | null
     positionHost: () => void
     observers: (MutationObserver | ResizeObserver)[]
@@ -839,6 +842,15 @@ function addChildToState(state: CanvasState, el: HTMLElement, before?: Node | nu
 
 function removeChildFromState(state: CanvasState, el: HTMLElement) {
     if (!state.children.has(el)) return false
+    if (parentOverrides.get(el) !== state.canvas) {
+        // Another drawable canvas took it over (or it was otherwise taken out
+        // and re-registered): only drop it here; its styles and parentNode
+        // belong to that canvas. Returning false lets canvas.removeChild fall
+        // through to the native call, which throws NotFoundError like native.
+        state.children.delete(el)
+        state.dirty.delete(el)
+        return false
+    }
     // It may already be gone (el.remove(), or moved elsewhere) and only now
     // be forgotten; see attachObservers.
     if (realParentNode.call(el) === state.host) state.host.removeChild(el)
@@ -1074,7 +1086,7 @@ function ensureState(canvas: HTMLCanvasElement): CanvasState | null {
 
     const state: CanvasState = {
         canvas, host, children, dirty,
-        onpaint: null, rafHandle: 0, animTimer: 0, caretBlinkInterval: null, positionHost, observers, cleanups: [],
+        onpaint: null, rafHandle: 0, animTimer: 0, animTimerKind: 'check', caretBlinkInterval: null, positionHost, observers, cleanups: [],
     }
 
     attachHostListeners(host, state)
@@ -1241,14 +1253,8 @@ function attachObservers(state: CanvasState) {
             // it back into the canvas works.
             if (m.type === 'childList' && m.target === state.host) {
                 for (const r of Array.from(m.removedNodes)) {
-                    if (!(r instanceof HTMLElement) || !state.children.has(r) || realParentNode.call(r) === state.host) continue
-                    if (parentOverrides.get(r) === state.canvas) removeChildFromState(state, r)
-                    else {
-                        // Another drawable canvas took it over: only drop it
-                        // here, its styles and parentNode belong to that canvas.
-                        state.children.delete(r)
-                        state.dirty.delete(r)
-                    }
+                    if (r instanceof HTMLElement && state.children.has(r) && realParentNode.call(r) !== state.host)
+                        removeChildFromState(state, r)
                 }
             }
             let n: Node | null = m.target
@@ -1296,8 +1302,7 @@ function teardownCanvasState(state: CanvasState) {
             el.classList.remove(...pseudoClasses)
         }
         const inHost = realParentNode.call(child) === state.host
-        removeChildFromState(state, child)
-        if (inHost) Node.prototype.appendChild.call(state.canvas, child)
+        if (removeChildFromState(state, child) && inHost) Node.prototype.appendChild.call(state.canvas, child)
     }
     state.host.remove()
 }
@@ -1345,12 +1350,17 @@ function watchDelay(animating: AnimationState): number {
     return animating === 'watch' ? ANIMATION_CHECK_MS : ANIMATION_PAUSED_CHECK_MS
 }
 
+function setCheckTimer(state: CanvasState, animating: AnimationState) {
+    state.animTimerKind = 'check'
+    state.animTimer = setTimeout(() => checkAnimations(state), watchDelay(animating))
+}
+
 function checkAnimations(state: CanvasState) {
     state.animTimer = 0
     if (!STATES.has(state.canvas)) return
     const animating = markAnimatedChildren(state)
     if (animating === 'drawable') schedulePaint(state, 'animation')
-    else if (animating !== 'none') state.animTimer = setTimeout(() => checkAnimations(state), watchDelay(animating))
+    else if (animating !== 'none') setCheckTimer(state, animating)
 }
 
 function schedulePaint(state: CanvasState, _caller?: string) {
@@ -1383,14 +1393,20 @@ function schedulePaint(state: CanvasState, _caller?: string) {
         // CSS animations don't touch the DOM, so nothing else tells us they
         // changed the element: keep repainting children with an animation the
         // snapshot can show, while the canvas is rendered.
-        if (state.animTimer) return
+        if (state.animTimer) {
+            // A pending check is superseded by this paint: re-evaluate now, so
+            // an animation that just started or resumed isn't held back.
+            if (state.animTimerKind === 'frame') return
+            clearTimeout(state.animTimer)
+            state.animTimer = 0
+        }
         const animating = markAnimatedChildren(state)
         if (animating === 'none') return
         if (animating === 'watch' || animating === 'watch-slow') {
             // Nothing to draw now, but an animation may resume, or a failed
             // child become due for a retry, without any event: check again
             // later without rasterizing.
-            state.animTimer = setTimeout(() => checkAnimations(state), watchDelay(animating))
+            setCheckTimer(state, animating)
             return
         }
         // At most ~30 fps (each frame re-serializes and decodes the whole
@@ -1400,6 +1416,7 @@ function schedulePaint(state: CanvasState, _caller?: string) {
         const sinceStart = performance.now() - rasterStart
         const delay = Math.max(ANIMATION_FRAME_MS - FRAME_MS - sinceStart, rasterMs >= FRAME_MS ? rasterMs : 0)
         if (delay <= 0) { schedulePaint(state, 'animation'); return }
+        state.animTimerKind = 'frame'
         state.animTimer = setTimeout(() => {
             state.animTimer = 0
             if (STATES.has(state.canvas)) schedulePaint(state, 'animation')

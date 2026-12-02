@@ -15,7 +15,7 @@ Polyfill for the [WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas) p
 - **Current and legacy API** — implements the Chromium 155+ API (`content="drawable"`, `texElementSubImage2D`, `drawElementImageToTexture`, `updateElementGeometry`, …) and keeps the earlier `layoutsubtree` API working for older three.js.
 - **Fast path** — steps aside when the browser implements HTML-in-Canvas natively; falls back to SVG foreignObject rasterization otherwise.
 - **Pseudo-classes** — `:hover`, `:focus`, `:active`, `:focus-visible`, `:focus-within` render correctly on 3D surfaces.
-- **CSS animations & transitions** — spinners, keyframes, gradient shifts all render live into the texture.
+- **CSS animations** — keyframe animations (spinners, pulses, gradient shifts) render live into the texture, at up to ~30 fps; transitions show their end state (see [Known limitations](#known-limitations)).
 - **Scrollable content, caret, selection** — measured from the live DOM and composited into the rasterized texture.
 - **Page-level text selection** — drag across HTML on a 3D surface; the highlight shows up in the texture.
 - **Drop-in three.js classes** — ships an `HTMLTexture` and `InteractionManager` that match upstream three.js API; works on any three >= 0.150.0.
