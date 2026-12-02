@@ -361,19 +361,23 @@ function escapeXmlAttr(s: string): string {
 
 // The one kind of animation a snapshot can show: a single CSS animation on the
 // element itself, on the document timeline. It is drawn by offsetting
-// animation-delay in the clone (see writeDynamicStateInline). Transitions jump
-// to their end state, and Web Animations, pseudo-element, scroll-driven and
-// multiple animations are not drawn at all.
+// animation-delay in the clone (see writeDynamicStateInline). Other animations
+// on the same element don't prevent that: transitions show their end state in
+// the clone and Web Animations aren't in it at all. Pseudo-element,
+// scroll-driven and several CSS animations on one element are not drawn.
+function ownCssAnimations(el: Element): CSSAnimation[] {
+    if (typeof el.getAnimations !== 'function' || typeof CSSAnimation === 'undefined') return []
+    return el.getAnimations().filter((a): a is CSSAnimation => {
+        if (!(a instanceof CSSAnimation)) return false
+        const effect = a.effect as KeyframeEffect | null
+        return !!effect && effect.target === el && !effect.pseudoElement
+    })
+}
+
 export function drawableAnimationOf(el: Element): CSSAnimation | null {
-    if (typeof el.getAnimations !== 'function') return null
-    const animations = el.getAnimations()
-    if (animations.length !== 1) return null
-    const anim = animations[0]
-    if (typeof CSSAnimation === 'undefined' || !(anim instanceof CSSAnimation)) return null
-    if (anim.timeline !== document.timeline) return null
-    const effect = anim.effect as KeyframeEffect | null
-    if (!effect || effect.target !== el || effect.pseudoElement) return null
-    return anim
+    const own = ownCssAnimations(el)
+    if (own.length !== 1) return null
+    return own[0].timeline === document.timeline ? own[0] : null
 }
 
 /** Whether `root` or a descendant has a running animation a snapshot can show. */
@@ -397,7 +401,7 @@ function writeDynamicStateInline(src: HTMLElement, dst: HTMLElement) {
     if (!anim) {
         // A finished animation without fill-mode forwards leaves the element's
         // own style, but the clone would restart it from its first keyframe.
-        if (typeof src.getAnimations === 'function' && !src.getAnimations().length
+        if (typeof src.getAnimations === 'function' && typeof CSSAnimation !== 'undefined' && !ownCssAnimations(src).length
             && getComputedStyle(src).animationName !== 'none') dst.style.setProperty('animation', 'none')
         return
     }

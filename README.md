@@ -220,6 +220,7 @@ Installs the polyfill on all `<canvas content="drawable">` (and legacy `<canvas 
 |--------------|-----------|---------|--------------------------------------------------------------------------------------------|
 | `force`      | `boolean` | `false` | Install even if the native API is already present. Also activates when `?polyfillHIC` is in the URL. |
 | `pageStyles` | `string`  | —       | Additional CSS to inline into the rasterised SVG.                                           |
+| `animations` | `boolean` | `true` | Repaint children while a CSS animation runs (up to ~30 fps). Turn off to save CPU with heavy animated content. Script-tag users: set `window.__HIC_ANIMATIONS__ = false` before the polyfill loads. |
 
 ### `uninstallHtmlInCanvasPolyfill()`
 
@@ -336,7 +337,7 @@ The HTML-in-Canvas API is a [WICG proposal](https://github.com/WICG/html-in-canv
 - `:visited` cannot be polyfilled (browser privacy restriction).
 - Some CSS features render slightly differently inside SVG foreignObject (form-control appearance, `color-scheme`).
 - The polyfill floors fractional font sizes, line heights, vertical margins, padding and borders on canvas children (written inline when a child is attached) to prevent sub-pixel drift between texture and DOM overlay. Heights are left alone. Set `window.__HIC_MUTATE_DOM__ = false` before installing to disable this.
-- Only a single CSS animation on an element is drawn into the texture, repainted at up to ~30 fps while it runs. CSS transitions jump to their end state; Web Animations (`el.animate()`), scroll-driven animations, `::before`/`::after` animations and elements with several animations at once are not animated in the texture.
+- A CSS animation is drawn into the texture when it is the only CSS animation on its element; it repaints at up to ~30 fps while it runs, the canvas is rendered and something listens for `paint` (`animations: false` turns this off). CSS transitions jump to their end state; Web Animations (`el.animate()`), scroll-driven animations, `::before`/`::after` animations and elements with several CSS animations at once are not animated in the texture.
 
 ## How it works
 
