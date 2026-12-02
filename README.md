@@ -337,7 +337,7 @@ The HTML-in-Canvas API is a [WICG proposal](https://github.com/WICG/html-in-canv
 - `:visited` cannot be polyfilled (browser privacy restriction).
 - Some CSS features render slightly differently inside SVG foreignObject (form-control appearance, `color-scheme`).
 - The polyfill floors fractional font sizes, line heights, vertical margins, padding and borders on canvas children (written inline when a child is attached) to prevent sub-pixel drift between texture and DOM overlay. Heights are left alone. Set `window.__HIC_MUTATE_DOM__ = false` before installing to disable this.
-- A CSS animation is drawn into the texture when it is the only CSS animation on its element; it repaints at up to ~30 fps while it runs, the canvas is rendered and something listens for `paint` (`animations: false` turns this off). CSS transitions jump to their end state; Web Animations (`el.animate()`), scroll-driven animations, `::before`/`::after` animations and elements with several CSS animations at once are not animated in the texture.
+- A CSS animation is drawn into the texture when it is the only CSS animation on its element; it repaints at up to ~30 fps while it runs and the canvas is rendered (`animations: false` turns this off). CSS transitions jump to their end state; Web Animations (`el.animate()`), scroll-driven animations, `::before`/`::after` animations and elements with several CSS animations at once are not animated in the texture.
 
 ## How it works
 

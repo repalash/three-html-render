@@ -819,7 +819,10 @@ function interceptCanvasChildAccessor<K extends keyof Element>(
 }
 
 function addChildToState(state: CanvasState, el: HTMLElement, before?: Node | null) {
-    if (state.children.has(el)) return
+    // Already ours and still in the host: nothing to do. Ours but taken out
+    // (el.remove() earlier in this task, before the observer forgot it): put
+    // it back like any new child.
+    if (state.children.has(el) && realParentNode.call(el) === state.host) return
     if (before) state.host.insertBefore(el, before)
     else state.host.appendChild(el)
     el.style.position = 'absolute'
@@ -941,11 +944,6 @@ function patchCanvasEventListeners() {
         writable: true,
         value: function (this: HTMLCanvasElement, type: string, listener: any, options?: any) {
             origAdd.call(this, type, listener, options)
-            if (type === 'paint' && listener) {
-                let set = paintListeners.get(this)
-                if (!set) paintListeners.set(this, set = new Set())
-                set.add(listener)
-            }
             // Force state init if the canvas is drawable — the
             // MutationObserver that would normally initialize the state runs
             // asynchronously, and callers often setAttribute() + addEventListener()
@@ -964,7 +962,6 @@ function patchCanvasEventListeners() {
         writable: true,
         value: function (this: HTMLCanvasElement, type: string, listener: any, options?: any) {
             origRemove.call(this, type, listener, options)
-            if (type === 'paint' && listener) paintListeners.get(this)?.delete(listener)
             const s = STATES.get(this)
             if (s && MOUSE_EVENT_TYPES.has(type) && listener) {
                 const hostFn = hostListeners.get(listener)
@@ -1244,8 +1241,14 @@ function attachObservers(state: CanvasState) {
             // it back into the canvas works.
             if (m.type === 'childList' && m.target === state.host) {
                 for (const r of Array.from(m.removedNodes)) {
-                    if (r instanceof HTMLElement && state.children.has(r) && realParentNode.call(r) !== state.host)
-                        removeChildFromState(state, r)
+                    if (!(r instanceof HTMLElement) || !state.children.has(r) || realParentNode.call(r) === state.host) continue
+                    if (parentOverrides.get(r) === state.canvas) removeChildFromState(state, r)
+                    else {
+                        // Another drawable canvas took it over: only drop it
+                        // here, its styles and parentNode belong to that canvas.
+                        state.children.delete(r)
+                        state.dirty.delete(r)
+                    }
                 }
             }
             let n: Node | null = m.target
@@ -1304,38 +1307,42 @@ const _debugHIC = typeof location !== 'undefined' && new URLSearchParams(locatio
 const ANIMATION_FRAME_MS = 33
 const FRAME_MS = 16
 const ANIMATION_CHECK_MS = 100
+const ANIMATION_PAUSED_CHECK_MS = 500
 
-// `paint` listeners added through canvas.addEventListener, so the animation
-// loop can stop when nothing consumes paints (e.g. a disposed HTMLTexture whose
-// element stays in the canvas).
-const paintListeners = new WeakMap<HTMLCanvasElement, Set<unknown>>()
-
-function hasPaintConsumer(state: CanvasState): boolean {
-    return !!state.onpaint || !!paintListeners.get(state.canvas)?.size
-}
+type AnimationState = 'drawable' | 'watch' | 'watch-slow' | 'none'
+const WATCH_RANK: Record<AnimationState, number> = {none: 0, 'watch-slow': 1, watch: 2, drawable: 3}
 
 // Marks children with a drawable running animation dirty. Returns 'drawable'
-// if there were any; 'watch' if something may start or end without an event
-// (an undrawable animation running, a paused one, or a child waiting to retry
-// a failed rasterization), so it should be checked again later; 'none'
-// otherwise, or while the canvas isn't rendered or nothing consumes paints.
-function markAnimatedChildren(state: CanvasState): 'drawable' | 'watch' | 'none' {
-    if (!animationsEnabled || !hasPaintConsumer(state)) return 'none'
+// if there were any. Otherwise 'watch' if something may change without an
+// event soon (an undrawable animation running, which can end and leave a
+// drawable one, or a child waiting to retry a failed rasterization), and
+// 'watch-slow' if only paused animations exist (they may be resumed from
+// outside the host or by play()); both mean "check again later". 'none' when
+// nothing animates, while the canvas isn't rendered, or with animations off.
+function markAnimatedChildren(state: CanvasState): AnimationState {
+    if (!animationsEnabled) return 'none'
     if (!state.canvas.isConnected || !state.canvas.getClientRects().length) return 'none'
     const now = performance.now()
-    let result: 'drawable' | 'watch' | 'none' = 'none'
+    let result: AnimationState = 'none'
+    const raise = (r: AnimationState) => { if (WATCH_RANK[r] > WATCH_RANK[result]) result = r }
     for (const c of state.children) {
         if (typeof c.getAnimations !== 'function') continue
         if (hasDrawableRunningAnimation(c)) {
             const failed = failedRasters.get(c)
-            if (failed && now < failed.retryAt) { if (result === 'none') result = 'watch'; continue }
+            if (failed && now < failed.retryAt) { raise('watch'); continue }
             state.dirty.add(c)
-            result = 'drawable'
-        } else if (result === 'none' && c.getAnimations({subtree: true}).some(a => a.playState === 'running' || a.playState === 'paused')) {
-            result = 'watch'
+            raise('drawable')
+        } else if (WATCH_RANK[result] < WATCH_RANK.watch) {
+            const states = c.getAnimations({subtree: true}).map(a => a.playState)
+            if (states.includes('running')) raise('watch')
+            else if (states.includes('paused')) raise('watch-slow')
         }
     }
     return result
+}
+
+function watchDelay(animating: AnimationState): number {
+    return animating === 'watch' ? ANIMATION_CHECK_MS : ANIMATION_PAUSED_CHECK_MS
 }
 
 function checkAnimations(state: CanvasState) {
@@ -1343,7 +1350,7 @@ function checkAnimations(state: CanvasState) {
     if (!STATES.has(state.canvas)) return
     const animating = markAnimatedChildren(state)
     if (animating === 'drawable') schedulePaint(state, 'animation')
-    else if (animating === 'watch') state.animTimer = setTimeout(() => checkAnimations(state), ANIMATION_CHECK_MS)
+    else if (animating !== 'none') state.animTimer = setTimeout(() => checkAnimations(state), watchDelay(animating))
 }
 
 function schedulePaint(state: CanvasState, _caller?: string) {
@@ -1379,11 +1386,11 @@ function schedulePaint(state: CanvasState, _caller?: string) {
         if (state.animTimer) return
         const animating = markAnimatedChildren(state)
         if (animating === 'none') return
-        if (animating === 'watch') {
+        if (animating === 'watch' || animating === 'watch-slow') {
             // Nothing to draw now, but an animation may resume, or a failed
             // child become due for a retry, without any event: check again
             // later without rasterizing.
-            state.animTimer = setTimeout(() => checkAnimations(state), ANIMATION_CHECK_MS)
+            state.animTimer = setTimeout(() => checkAnimations(state), watchDelay(animating))
             return
         }
         // At most ~30 fps (each frame re-serializes and decodes the whole
