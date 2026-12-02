@@ -335,7 +335,8 @@ The HTML-in-Canvas API is a [WICG proposal](https://github.com/WICG/html-in-canv
 - Dynamic stylesheets added after the polyfill installs need `getHtmlRenderer().invalidatePageStylesCss()` to be picked up.
 - `:visited` cannot be polyfilled (browser privacy restriction).
 - Some CSS features render slightly differently inside SVG foreignObject (form-control appearance, `color-scheme`).
-- The polyfill floors fractional vertical dimensions on canvas children to prevent sub-pixel drift between texture and DOM overlay. Set `window.__HIC_MUTATE_DOM__ = false` before installing to disable this if it interferes with CSS animations on element heights.
+- The polyfill floors fractional font sizes, line heights, vertical margins, padding and borders on canvas children (written inline when a child is attached) to prevent sub-pixel drift between texture and DOM overlay. Heights are left alone. Set `window.__HIC_MUTATE_DOM__ = false` before installing to disable this.
+- Only a single CSS animation on an element is drawn into the texture, repainted at up to ~30 fps while it runs. CSS transitions jump to their end state; Web Animations (`el.animate()`), scroll-driven animations, `::before`/`::after` animations and elements with several animations at once are not animated in the texture.
 
 ## How it works
 

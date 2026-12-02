@@ -394,7 +394,13 @@ function writeDynamicStateInline(src: HTMLElement, dst: HTMLElement) {
     }
 
     const anim = drawableAnimationOf(src)
-    if (!anim) return
+    if (!anim) {
+        // A finished animation without fill-mode forwards leaves the element's
+        // own style, but the clone would restart it from its first keyframe.
+        if (typeof src.getAnimations === 'function' && !src.getAnimations().length
+            && getComputedStyle(src).animationName !== 'none') dst.style.setProperty('animation', 'none')
+        return
+    }
     const timeMs = typeof anim.currentTime === 'number' ? anim.currentTime : 0
     const delayStr = getComputedStyle(src).animationDelay
     const delaySec = delayStr.endsWith('ms')

@@ -1097,6 +1097,24 @@ function attachHostListeners(host: HTMLDivElement, state: CanvasState) {
     host.addEventListener('input', () => markAllDirty('input'), true)
     host.addEventListener('change', () => markAllDirty('change'), true)
 
+    // Animations starting or ending don't touch the DOM either. Repaint the
+    // child they belong to: an end can leave a single drawable animation
+    // behind (restarting the animation loop), or leave the final style.
+    const onAnimationEdge = (e: Event) => {
+        // Transitions of the geometry transform the polyfill writes on each
+        // child (`transition: transform` / `all`) end or get replaced on every
+        // geometry update, and aren't drawn.
+        if (e instanceof TransitionEvent && state.children.has(e.target as HTMLElement)
+            && (e.propertyName === 'transform' || e.propertyName === 'transform-origin')) return
+        let n = e.target as Node | null
+        while (n && !(n instanceof HTMLElement && state.children.has(n))) n = n.parentNode
+        if (!n) return
+        state.dirty.add(n as HTMLElement)
+        schedulePaint(state, e.type)
+    }
+    for (const type of ['animationstart', 'animationend', 'animationcancel', 'transitionend', 'transitioncancel'])
+        host.addEventListener(type, onAnimationEdge, true)
+
     const onSelectionChange = () => {
         const sel = window.getSelection()
         const hasPageSelection = sel && !sel.isCollapsed && sel.rangeCount > 0
@@ -1253,6 +1271,32 @@ function teardownCanvasState(state: CanvasState) {
 
 const _debugHIC = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debugPolyfillHIC')
 
+const ANIMATION_FRAME_MS = 33
+const FRAME_MS = 16
+const ANIMATION_CHECK_MS = 100
+
+// Marks children with a drawable running animation dirty. Returns 'drawable'
+// if there were any, 'undrawable' if only other animations are running, and
+// 'none' otherwise or while the canvas isn't rendered.
+function markAnimatedChildren(state: CanvasState): 'drawable' | 'undrawable' | 'none' {
+    if (!state.canvas.isConnected || !state.canvas.getClientRects().length) return 'none'
+    let result: 'drawable' | 'undrawable' | 'none' = 'none'
+    for (const c of state.children) {
+        if (failedRasters.has(c) || typeof c.getAnimations !== 'function') continue
+        if (hasDrawableRunningAnimation(c)) { state.dirty.add(c); result = 'drawable' }
+        else if (result === 'none' && c.getAnimations({subtree: true}).some(a => a.playState === 'running')) result = 'undrawable'
+    }
+    return result
+}
+
+function checkAnimations(state: CanvasState) {
+    state.animTimer = 0
+    if (!STATES.has(state.canvas)) return
+    const animating = markAnimatedChildren(state)
+    if (animating === 'drawable') schedulePaint(state, 'animation')
+    else if (animating === 'undrawable') state.animTimer = setTimeout(() => checkAnimations(state), ANIMATION_CHECK_MS)
+}
+
 function schedulePaint(state: CanvasState, _caller?: string) {
     if (_debugHIC && _caller) console.trace('[html-in-canvas debug] schedulePaint from:', _caller)
     if (state.rafHandle) return
@@ -1282,29 +1326,43 @@ function schedulePaint(state: CanvasState, _caller?: string) {
 
         // CSS animations don't touch the DOM, so nothing else tells us they
         // changed the element: keep repainting children with an animation the
-        // snapshot can show, while the canvas is on screen. Wait at least as
-        // long as the last rasterization took, so heavy content repaints less
-        // often instead of starving the page (rasterMs includes waiting for the
-        // SVG decode, so anything under a frame repaints every frame).
-        if (!state.canvas.isConnected || !state.canvas.getClientRects().length) return
-        let animating = false
-        for (const c of state.children) {
-            if (hasDrawableRunningAnimation(c)) { state.dirty.add(c); animating = true }
+        // snapshot can show, while the canvas is rendered.
+        if (state.animTimer) return
+        const animating = markAnimatedChildren(state)
+        if (animating === 'none') return
+        if (animating === 'undrawable') {
+            // Something else is animating (a Web Animation, a transition, a
+            // second animation): it may end without any event, leaving a
+            // drawable one, so check again later without rasterizing.
+            state.animTimer = setTimeout(() => checkAnimations(state), ANIMATION_CHECK_MS)
+            return
         }
-        if (!animating || state.animTimer) return
-        if (rasterMs < 16) { schedulePaint(state, 'animation'); return }
+        // At most ~30 fps (each frame re-serializes and decodes the whole
+        // snapshot, images included), and never sooner than the last
+        // rasterization took when that was over a frame.
+        // schedulePaint then waits for the next frame, so aim a frame early.
+        const sinceStart = performance.now() - rasterStart
+        const delay = Math.max(ANIMATION_FRAME_MS - FRAME_MS - sinceStart, rasterMs >= FRAME_MS ? rasterMs : 0)
+        if (delay <= 0) { schedulePaint(state, 'animation'); return }
         state.animTimer = setTimeout(() => {
             state.animTimer = 0
             if (STATES.has(state.canvas)) schedulePaint(state, 'animation')
-        }, rasterMs)
+        }, delay)
     })
 }
 
 
+// Children whose last rasterization failed. The animation loop skips them, so a
+// broken snapshot isn't retried (and logged) every frame; any other repaint
+// trigger still retries.
+const failedRasters = new WeakSet<HTMLElement>()
+
 async function rasterizeOne(el: HTMLElement) {
     try {
         await renderer.update(el)
+        failedRasters.delete(el)
     } catch (e) {
+        failedRasters.add(el)
         console.error(
             `[html-in-canvas polyfill] rasterize failed for ${describeElement(el)}:`,
             e instanceof Error ? (e.message + '\n' + e.stack) : e,
