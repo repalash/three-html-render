@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>three-html-render - benchmark</title>
+<style>
+  :root { color-scheme: light; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { margin: 0; background: #0e0f13; color: #e7e9ee; }
+  #gl { display: block; width: 100vw; height: 62vh; }
+  #panel { padding: 16px 20px; font-size: 14px; }
+  #panel button { font: inherit; padding: 6px 12px; margin-right: 6px; }
+  #panel table { border-collapse: collapse; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  #panel th, #panel td { padding: 4px 10px; border-bottom: 1px solid #2a2d36; text-align: right; }
+  #panel th:first-child, #panel td:first-child { text-align: left; }
+  #panel code { background: #1b1d24; padding: 1px 5px; border-radius: 4px; }
+
+  /* ── Scenes (rendered into the canvas) ── */
+  .scene { background: #fff; color: #1d1f24; box-sizing: border-box; }
+  .simple { width: 360px; height: 240px; padding: 20px; border-radius: 16px; }
+  .simple h2 { margin: 0 0 6px; font-size: 22px; }
+  .simple p { margin: 0 0 14px; color: #555b66; font-size: 14px; }
+  .simple button { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid #c9ccd3; background: #f4f5f7; }
+  .bar { height: 8px; background: #e6e8ec; border-radius: 4px; margin-top: 14px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #5b8cff, #b45bff); }
+
+  .complex { width: 1024px; height: 1024px; padding: 24px; overflow: hidden; font-size: 13px;
+             background: linear-gradient(160deg, #f7f8fb, #eef1f7); }
+  .complex header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  .complex header h1 { margin: 0; font-size: 26px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .stat { border-radius: 14px; padding: 14px; color: #fff; box-shadow: 0 6px 18px rgba(30, 40, 90, .18); }
+  .stat b { display: block; font-size: 24px; margin-top: 4px; }
+  .stat:nth-child(1) { background: linear-gradient(135deg, #5b8cff, #3a5bd9); }
+  .stat:nth-child(2) { background: linear-gradient(135deg, #ff8a5b, #e0455f); }
+  .stat:nth-child(3) { background: linear-gradient(135deg, #3ccf91, #1d9a6c); }
+  .stat:nth-child(4) { background: linear-gradient(135deg, #b45bff, #7a3ad9); }
+  .chart { background: #fff; border-radius: 14px; padding: 10px; margin-bottom: 16px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+  .complex table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 14px; overflow: hidden; }
+  .complex td, .complex th { padding: 3px 8px; border-bottom: 1px solid #eef0f4; text-align: left; }
+  .complex th { background: #f3f5f9; }
+  .pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 11px; }
+  .pill.ok { background: #dcf7ea; color: #137a4f; }
+  .pill.warn { background: #fff1d6; color: #9a6400; }
+  .pill.bad { background: #ffe0e3; color: #b3263a; }
+</style>
+</head>
+<body>
+<canvas id="gl" content="drawable"></canvas>
+<div id="panel">
+  <div>
+    <b>three-html-render benchmark</b> - implementation: <code id="impl">…</code>
+    · add <code>?polyfillHIC</code> to force the polyfill on a browser with the native API.
+  </div>
+  <p>
+    <button data-run="simple">Run simple</button>
+    <button data-run="complex">Run complex</button>
+    <button data-run="all">Run all</button>
+  </p>
+  <table id="results" hidden>
+    <thead><tr>
+      <th>scene</th><th>mode</th><th>nodes</th><th>first paint ms</th><th>fps</th><th>p95 frame ms</th>
+      <th>texture updates/s</th><th>update latency ms (avg / p95)</th><th>upload ms</th><th>blocking ms/s</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<script type="module">
+import { installHtmlInCanvasPolyfill } from '/src/htmlInCanvasPolyfill.ts'
+installHtmlInCanvasPolyfill()
+
+const params = new URLSearchParams(location.search)
+const canvas = document.getElementById('gl')
+const impl = window.__HTML_IN_CANVAS_POLYFILL__ ? 'polyfill' : ('texElementSubImage2D' in WebGL2RenderingContext.prototype ? 'native' : 'none')
+document.getElementById('impl').textContent = impl
+
+// ── Scenes ──────────────────────────────────────────────────────────────
+function buildSimple() {
+  const el = document.createElement('div')
+  el.className = 'scene simple'
+  el.setAttribute('drawable', '')
+  el.innerHTML = `<h2>Hello from HTML</h2>
+    <p>A small card: heading, text, a button and a progress bar.</p>
+    <button>Click me</button> <span>updates: <b class="n">0</b></span>
+    <div class="bar"><i></i></div>`
+  return el
+}
+
+function buildComplex() {
+  const el = document.createElement('div')
+  el.className = 'scene complex'
+  el.setAttribute('drawable', '')
+  const points = Array.from({length: 120}, (_, i) => `${i * 8},${90 - 60 * Math.abs(Math.sin(i / 9)) - 20 * Math.sin(i / 3)}`).join(' ')
+  const statuses = ['ok', 'warn', 'bad']
+  let rows = ''
+  for (let i = 0; i < 160; i++) {
+    const s = statuses[(i * 7) % 3]
+    rows += `<tr><td>#${1000 + i}</td><td>Order ${String.fromCharCode(65 + (i % 26))}-${i * 13 % 97}</td>` +
+      `<td>${(i * 37.31 % 1000).toFixed(2)} €</td><td><span class="pill ${s}">${s}</span></td><td>${i % 2 ? '🚚' : '📦'} ${i % 5 ? 'EU' : 'US'}</td></tr>`
+  }
+  el.innerHTML = `<header><h1>Operations dashboard</h1><span>updates: <b class="n">0</b></span></header>
+    <div class="stats">
+      <div class="stat">Revenue<b>€48,210</b></div><div class="stat">Refunds<b>132</b></div>
+      <div class="stat">Shipped<b>2,904</b></div><div class="stat">Open tickets<b>57</b></div>
+    </div>
+    <div class="chart"><svg width="960" height="100" viewBox="0 0 960 100">
+      <polyline points="${points}" fill="none" stroke="#5b8cff" stroke-width="2"/>
+    </svg><div class="bar"><i></i></div></div>
+    <table><thead><tr><th>ID</th><th>Item</th><th>Amount</th><th>Status</th><th>Route</th></tr></thead><tbody>${rows}</tbody></table>`
+  return el
+}
+
+// ── WebGL: one textured quad ────────────────────────────────────────────
+const gl = canvas.getContext('webgl2')
+function resize() {
+  canvas.width = Math.round(canvas.clientWidth * devicePixelRatio)
+  canvas.height = Math.round(canvas.clientHeight * devicePixelRatio)
+}
+resize()
+const vs = `#version 300 es
+in vec2 p; out vec2 uv; uniform vec2 scale;
+void main() { uv = vec2(p.x * .5 + .5, .5 - p.y * .5); gl_Position = vec4(p * scale, 0, 1); }`
+const fs = `#version 300 es
+precision mediump float; in vec2 uv; uniform sampler2D t; out vec4 o;
+void main() { o = texture(t, uv); }`
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s }
+const prog = gl.createProgram()
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog)
+gl.useProgram(prog)
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+const scaleLoc = gl.getUniformLocation(prog, 'scale')
+const tex = gl.createTexture()
+gl.bindTexture(gl.TEXTURE_2D, tex)
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+
+let texW = 0, texH = 0
+function upload(el) {
+  // Chromium 156 (HTML-in-Canvas behind a flag) has no getElementImageDefaultSize.
+  const k = canvas.width / canvas.clientWidth
+  const size = canvas.getElementImageDefaultSize?.(el) ?? {width: el.offsetWidth * k, height: el.offsetHeight * k}
+  const w = Math.ceil(size.width), h = Math.ceil(size.height)
+  gl.bindTexture(gl.TEXTURE_2D, tex)
+  if (w !== texW || h !== texH) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    texW = w; texH = h
+  }
+  const t = performance.now()
+  gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, el, {width: w, height: h})
+  return performance.now() - t
+}
+function draw(time) {
+  gl.viewport(0, 0, canvas.width, canvas.height)
+  gl.clearColor(.055, .06, .075, 1); gl.clear(gl.COLOR_BUFFER_BIT)
+  // Fit the texture's aspect, with a gentle wobble so every frame draws something new.
+  const aspect = (texW / Math.max(1, texH)) / (canvas.width / canvas.height)
+  const s = 0.85 + 0.03 * Math.sin(time / 300)
+  gl.uniform2f(scaleLoc, aspect > 1 ? s : s * aspect, aspect > 1 ? s / aspect : s)
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+}
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(r))
+const pct = (arr, p) => { if (!arr.length) return 0; const a = [...arr].sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.floor(p * a.length))] }
+const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0
+
+/**
+ * scene: 'simple' | 'complex'
+ * mode:
+ *   static  - paint once, then only redraw WebGL (camera-only animation)
+ *   repaint - call canvas.requestPaint() every frame, DOM unchanged
+ *   mutate  - change text + a progress bar every frame, then requestPaint()
+ *   latency - change the text once the previous update has landed (and a few
+ *             frames have passed); time from the change to its paint event
+ */
+async function runBench({scene, mode, seconds = 4, warmup = 30}) {
+  for (const c of [...canvas.children]) canvas.removeChild(c)
+  texW = texH = 0
+  const el = scene === 'complex' ? buildComplex() : buildSimple()
+  canvas.appendChild(el)
+  const counter = el.querySelector('.n'), bar = el.querySelector('.bar > i')
+  const nodes = el.querySelectorAll('*').length + 1
+
+  let paints = 0, pendingSince = 0, framesSincePaint = 0
+  const uploads = [], latencies = []
+  let resolveFirst
+  const first = new Promise(r => { resolveFirst = r })
+  canvas.onpaint = () => {
+    const now = performance.now()
+    let ms
+    try { ms = upload(el) } catch { return } // stale paint from the previous run, before el's first snapshot
+    uploads.push(ms)
+    paints++
+    framesSincePaint = 0
+    if (pendingSince) { latencies.push(now - pendingSince); pendingSince = 0 }
+    resolveFirst(now)
+  }
+
+  const t0 = performance.now()
+  canvas.requestPaint()
+  const firstPaint = (await first) - t0
+
+  let blocking = 0
+  const loaf = PerformanceObserver.supportedEntryTypes?.includes('long-animation-frame')
+    ? new PerformanceObserver(list => { for (const e of list.getEntries()) blocking += e.blockingDuration }) : null
+
+  let n = 0
+  const frames = []
+  let measuring = false, start = 0, last = 0
+  await new Promise(done => {
+    function frame(ts) {
+      if (mode === 'mutate') {
+        n++
+        counter.textContent = n
+        bar.style.width = (n % 100) + '%'
+        canvas.requestPaint()
+      } else if (mode === 'latency') {
+        if (!pendingSince && ++framesSincePaint > 3) {
+          counter.textContent = ++n
+          pendingSince = performance.now()
+          canvas.requestPaint()
+        }
+      } else if (mode === 'repaint') {
+        canvas.requestPaint()
+      }
+      draw(ts)
+      if (!measuring && --warmup <= 0) {
+        measuring = true; start = last = ts
+        paints = 0; uploads.length = 0; latencies.length = 0; pendingSince = 0
+        loaf?.observe({type: 'long-animation-frame'})
+      } else if (measuring) {
+        frames.push(ts - last); last = ts
+        if (ts - start >= seconds * 1000) return done()
+      }
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  loaf?.disconnect()
+  await nextFrame()
+  const secs = (last - start) / 1000
+  return {
+    impl, scene, mode, nodes,
+    firstPaintMs: +firstPaint.toFixed(1),
+    fps: +(frames.length / secs).toFixed(1),
+    p95FrameMs: +pct(frames, .95).toFixed(1),
+    updatesPerSec: mode === 'repaint' || mode === 'mutate' ? +(paints / secs).toFixed(1) : null,
+    latencyAvgMs: mode === 'latency' ? +avg(latencies).toFixed(1) : null,
+    latencyP95Ms: mode === 'latency' ? +pct(latencies, .95).toFixed(1) : null,
+    uploadMs: mode === 'static' ? null : +avg(uploads).toFixed(2),
+    blockingMsPerSec: loaf ? +(blocking / secs).toFixed(1) : null,
+  }
+}
+
+function addRow(r) {
+  const table = document.getElementById('results')
+  table.hidden = false
+  const tr = document.createElement('tr')
+  const lat = r.latencyAvgMs == null ? '-' : `${r.latencyAvgMs} / ${r.latencyP95Ms}`
+  tr.innerHTML = [r.scene, r.mode, r.nodes, r.firstPaintMs, r.fps, r.p95FrameMs, r.updatesPerSec ?? '-', lat, r.uploadMs ?? '-', r.blockingMsPerSec ?? '-']
+    .map(v => `<td>${v}</td>`).join('')
+  table.tBodies[0].appendChild(tr)
+}
+
+async function runAll(scenes) {
+  const out = []
+  for (const scene of scenes) for (const mode of ['static', 'repaint', 'mutate', 'latency']) {
+    const r = await runBench({scene, mode})
+    addRow(r); out.push(r)
+  }
+  return out
+}
+
+document.querySelectorAll('[data-run]').forEach(b => b.addEventListener('click', () => {
+  const which = b.dataset.run
+  runAll(which === 'all' ? ['simple', 'complex'] : [which])
+}))
+
+window.runBench = runBench
+window.runAll = runAll
+window.__benchReady = true
+if (params.has('autorun')) runAll(['simple', 'complex']).then(r => { window.__benchResults = r })
+</script>
+</body>
+</html>

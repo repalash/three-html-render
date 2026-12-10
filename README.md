@@ -1,397 +1,182 @@
 # three-html-render
 
-Polyfill for the [WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas) proposal. Render live, interactive HTML as a WebGL / WebGPU / 2D texture — works in all browsers today.
+**Live, interactive HTML inside WebGL, WebGPU and 2D canvases, in every browser, today.**
+
+A polyfill for the [WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas) API, plus small three.js helpers. Write against the standard API now; when a browser ships it natively, the polyfill steps aside.
 
 [![npm version](https://img.shields.io/npm/v/three-html-render)](https://www.npmjs.com/package/three-html-render)
 [![bundle size](https://img.shields.io/bundlephobia/minzip/three-html-render)](https://bundlephobia.com/package/three-html-render)
 [![license](https://img.shields.io/github/license/repalash/three-html-render)](./LICENSE)
-
 [![Part of threepipe](https://img.shields.io/badge/part%20of-threepipe-blue)](https://github.com/repalash/threepipe)
 [![Part of kite3d](https://img.shields.io/badge/part%20of-kite3d-blue)](https://kite3d.dev)
 
-## Features
+<p align="center">
+  <a href="https://repalash.com/three-html-render/examples/three-dragon.html">
+    <img src="docs/images/hero-dragon.webp" alt="A glass dragon rendered with three.js in front of a scrollable HTML page that is drawn into the WebGL scene" width="760">
+  </a>
+  <br>
+  <sub>Scrollable, clickable HTML behind a transmissive glass dragon. <a href="https://repalash.com/three-html-render/examples/three-dragon.html">Open the live demo</a></sub>
+</p>
 
-- **HTML-in-Canvas polyfill** — implements the WICG API in every browser (Safari, Firefox, iOS, Android); not just Chrome Canary.
-- **Current and legacy API** — implements the Chromium 155+ API (`content="drawable"`, `texElementSubImage2D`, `drawElementImageToTexture`, `updateElementGeometry`, …) and keeps the earlier `layoutsubtree` API working for older three.js.
-- **Fast path** — steps aside when the browser implements HTML-in-Canvas natively; falls back to SVG foreignObject rasterization otherwise.
-- **Pseudo-classes** — `:hover`, `:focus`, `:active`, `:focus-visible`, `:focus-within` render correctly on 3D surfaces.
-- **CSS animations** — keyframe animations (spinners, pulses, gradient shifts) render live into the texture, at up to ~30 fps; transitions show their end state (see [Known limitations](#known-limitations)).
-- **Scrollable content, caret, selection** — measured from the live DOM and composited into the rasterized texture.
-- **Page-level text selection** — drag across HTML on a 3D surface; the highlight shows up in the texture.
-- **Drop-in three.js classes** — ships an `HTMLTexture` and `InteractionManager` that match upstream three.js API; works on any three >= 0.150.0.
-- **Raycast interaction manager** — single-element overlay that works on *every* face of a box and on curved surfaces.
-- **Standalone overlay** — same matrix3d math without a three.js dependency, for raw WebGL / WebGPU / 2D apps.
-- **Browser extension** — Chrome & Safari extensions to polyfill any page.
+<p align="center">
+  <a href="https://repalash.com/three-html-render/"><b>Live demos</b></a> ·
+  <a href="./docs/api.md">API</a> ·
+  <a href="./docs/three.md">three.js guide</a> ·
+  <a href="./docs/performance.md">Performance</a> ·
+  <a href="./docs/how-it-works.md">How it works</a>
+</p>
 
-## Install
+## Why a polyfill
 
-Drop-in script tag (zero config):
+HTML-in-Canvas lets a `<canvas>` draw its own DOM children: real text layout, CSS, forms, focus, accessibility and hit testing, inside a WebGL, WebGPU or 2D scene. three.js builds its `HTMLTexture` on it (r184+).
+
+Chrome [ships it from version 157](https://chromestatus.com/feature/5172548013916160). Safari, Firefox and older Chrome versions don't have it, so code written for it renders nothing there.
+
+This package fills that gap:
+
+- **Runs everywhere.** Implements the API in Safari, Firefox, iOS and older Chrome, Edge and Android browsers, by rasterising the canvas children through SVG `foreignObject`.
+- **Standard API, no lock-in.** You call `requestPaint()`, `drawElementImage()`, `texElementSubImage2D()` and friends exactly as specified. Once browsers ship the API, drop the polyfill and keep your code.
+- **Native when available.** If the browser has the API, `installHtmlInCanvasPolyfill()` does nothing and the browser's own fast path runs.
+- **Current and legacy API.** The Chromium 155+ API (`content="drawable"`, `texElementSubImage2D`, `drawElementImageToTexture`, `updateElementGeometry`, …) and the earlier `layoutsubtree` API used by three.js r184–r187.
+
+## Quick start
+
+Add one script tag before your own code. It installs the polyfill straight away:
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/three-html-render/dist/polyfill.js"></script>
 ```
 
-…or install from npm:
+or install it from npm and call it once:
 
 ```bash
 npm install three-html-render
 ```
 
-## Package exports
-
-| Subpath | Exports |
-|---|---|
-| `three-html-render/polyfill` | `installHtmlInCanvasPolyfill`, `uninstallHtmlInCanvasPolyfill`, `getHtmlRenderer` |
-| `three-html-render/html-texture` | `HTMLTexture` |
-| `three-html-render/interaction-manager` | `InteractionManager` |
-| `three-html-render/raycast-interaction-manager` | `RaycastInteractionManager` |
-| `three-html-render/interaction-manager-standalone` | `InteractionManagerStandalone` |
-
-Canonical importmap for the CDN deployment:
-
-```json
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.184.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.184.0/examples/jsm/",
-    "three-html-render/polyfill": "https://cdn.jsdelivr.net/npm/three-html-render/dist/polyfill.mjs",
-    "three-html-render/html-texture": "https://cdn.jsdelivr.net/npm/three-html-render/dist/html-texture.js",
-    "three-html-render/interaction-manager": "https://cdn.jsdelivr.net/npm/three-html-render/dist/interaction-manager.js",
-    "three-html-render/raycast-interaction-manager": "https://cdn.jsdelivr.net/npm/three-html-render/dist/raycast-interaction-manager.js",
-    "three-html-render/interaction-manager-standalone": "https://cdn.jsdelivr.net/npm/three-html-render/dist/interaction-manager-standalone.js"
-  }
-}
+```js
+import { installHtmlInCanvasPolyfill } from 'three-html-render/polyfill'
+installHtmlInCanvasPolyfill()
 ```
 
-## Usage
-
-### Polyfill only (no three.js)
-
-The polyfill installs every WICG HTML-in-Canvas API onto the browser's own prototypes, so any `<canvas content="drawable">` works with the standard specification:
+Then use the standard API. A 2D canvas:
 
 ```html
 <canvas id="c" content="drawable">
-  <div id="content" drawable style="width:400px;height:300px">
+  <div id="card" drawable style="width:400px;height:300px">
     <h1>Hello from HTML</h1>
     <button>Click me</button>
   </div>
 </canvas>
 
 <script type="module">
-  import { installHtmlInCanvasPolyfill } from 'three-html-render/polyfill'
-  installHtmlInCanvasPolyfill()
-
   const canvas = document.getElementById('c')
-  const content = document.getElementById('content')
   const ctx = canvas.getContext('2d')
-
-  canvas.onpaint = () => ctx.drawElementImage(content, 0, 0)
+  canvas.onpaint = () => ctx.drawElementImage(document.getElementById('card'), 0, 0)
   canvas.requestPaint()
 </script>
 ```
 
-### With three.js
-
-This mirrors the upstream three.js `webgl_materials_texture_html` example — on three >= 0.184 our `HTMLTexture` *is* the native class; on older three.js it's a fallback that captures the element as a canvas and rides three.js's standard texture pipeline. Your code is the same either way.
-
-```html
-<canvas id="canvas" content="drawable">
-  <div id="content" drawable style="width:512px;height:512px;padding:20px;background:white;font-size:24px;">
-    <h1>Hello from HTML</h1>
-    <button onclick="this.textContent='Clicked!'">Click me</button>
-    <input type="text" placeholder="Type here">
-  </div>
-</canvas>
-
-<script type="module">
-  import * as THREE from 'three'
-  import { installHtmlInCanvasPolyfill } from 'three-html-render/polyfill'
-  import { HTMLTexture } from 'three-html-render/html-texture'
-  import { InteractionManager } from 'three-html-render/interaction-manager'
-
-  installHtmlInCanvasPolyfill()
-
-  const canvas = document.getElementById('canvas')
-  const content = document.getElementById('content')
-  const scene = new THREE.Scene()
-  const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 100)
-  camera.position.z = 2
-  const renderer = new THREE.WebGLRenderer({ canvas })
-  renderer.setSize(innerWidth, innerHeight)
-  renderer.setAnimationLoop(animate)
-
-  const material = new THREE.MeshBasicMaterial({ map: new HTMLTexture(content) })
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material)
-  scene.add(mesh)
-
-  const interactions = new InteractionManager()
-  interactions.connect(renderer, camera)
-  interactions.add(mesh)
-
-  function animate() {
-    interactions.update()
-    renderer.render(scene, camera)
-  }
-</script>
-```
-
-### Interaction on every face (raycast)
-
-`InteractionManager` positions a DOM overlay on a single face using `matrix3d` — that matches upstream three.js behaviour but only covers one face of a box. For multi-face boxes and curved surfaces, use `RaycastInteractionManager` instead: on every pointer move / down it raycasts the scene, reads the hit UV, and translates the single HTML element so the sampled texture pixel sits exactly under the pointer. Clicks, selection, focus, `:hover`, image drag — all flow through native DOM semantics.
+With three.js, put the HTML in the renderer's canvas and use it as a texture. `InteractionManager` keeps the DOM element over the mesh, so clicks, typing and hover go to the real HTML:
 
 ```js
-import { RaycastInteractionManager } from 'three-html-render/raycast-interaction-manager'
+import { installHtmlInCanvasPolyfill } from 'three-html-render/polyfill'
+import { HTMLTexture } from 'three-html-render/html-texture'                 // three's own class on r184+
+import { InteractionManager } from 'three-html-render/interaction-manager'
 
-const interactions = new RaycastInteractionManager()
+installHtmlInCanvasPolyfill({ force: true })   // three.js r187 and older don't support Chrome 157's native API yet
+
+mesh.material.map = new HTMLTexture(document.getElementById('card'))
+
+const interactions = new InteractionManager()
 interactions.connect(renderer, camera)
 interactions.add(mesh)
-// no per-frame work — it's event-driven
+// in the render loop: interactions.update()
 ```
 
-Coexisting with `OrbitControls`: register a capture-phase pointerdown on the canvas that stops propagation when the pointer lands on the DOM element, so `OrbitControls`'s `setPointerCapture` doesn't swallow clicks. See [`examples/three-html-raycast.html`](examples/three-html-raycast.html) for the pattern.
-
-### Raw WebGL / WebGPU / 2D (no three.js)
-
-`InteractionManagerStandalone` does the same matrix3d math without pulling in three.js. You hand it raw projection / view / world matrices (gl-matrix, DOMMatrix, anything that exposes the 16 floats), and it drives the CSS transform on the element.
-
-```js
-import { InteractionManagerStandalone } from 'three-html-render/interaction-manager-standalone'
-
-const overlay = new InteractionManagerStandalone()
-overlay.connect(canvas, projectionMatrix, viewMatrix)
-overlay.add(element, worldMatrix, { x: 2, y: 2, z: 2 }, 1 /* localMaxZ */)
-
-// each frame:
-overlay.setProjectionMatrix(projectionMatrix)
-overlay.setViewMatrix(viewMatrix)
-overlay.update()
-```
-
-Bonus over the three.js version: backface culling — when a face's normal points away from the camera the element is hidden (`display: none`, `pointer-events: none`).
-
-### Choosing an interaction manager
-
-| Situation | Use |
-|---|---|
-| Flat plane, single front face, three.js | `InteractionManager` (upstream-parity API) |
-| Box with multiple interactive faces, curved surfaces, clean drag semantics, three.js | `RaycastInteractionManager` |
-| No three.js (raw WebGL / WebGPU / 2D) | `InteractionManagerStandalone` |
-
-## What gets polyfilled
-
-The polyfill implements the [WICG HTML-in-Canvas](https://github.com/WICG/html-in-canvas) API surface as shipped in Chromium 155+ ([#174](https://github.com/WICG/html-in-canvas/issues/174), [#179](https://github.com/WICG/html-in-canvas/issues/179)):
-
-| API                                                          | Target                     | Description                                                                                       |
-|--------------------------------------------------------------|----------------------------|---------------------------------------------------------------------------------------------------|
-| `content="drawable"` / `canvas.content`                      | `HTMLCanvasElement`        | Opts canvas children into layout and drawing                                                      |
-| `drawable`                                                   | canvas children            | Marks an element as drawable. Native Chromium requires it on every child it draws or positions; the polyfill doesn't check |
-| `onpaint` / `paint` event                                    | `HTMLCanvasElement`        | Fired when children need re-rendering, with `changedElements`                                     |
-| `requestPaint()`                                             | `HTMLCanvasElement`        | Request a paint event on the next frame                                                           |
-| `captureElementImage(element)`                               | `HTMLCanvasElement`        | Snapshot of a child element (accepted wherever an `ElementImage` is)                              |
-| `getElementImageDefaultSize(element)`                        | `HTMLCanvasElement`        | `{width, height}` of the snapshot in canvas pixels (CSS size × `canvas.width / clientWidth`)      |
-| `updateElementGeometry(element, {canvasTransform})`          | `HTMLCanvasElement`        | Position the element's DOM box (hit testing, focus) where it is drawn, in canvas CSS px           |
-| `clearElementGeometry(element)`                              | `HTMLCanvasElement`        | Reset the element's geometry                                                                      |
-| `getElementTransform(element)`                               | `HTMLCanvasElement`        | The current canvas transform of the element, or identity                                          |
-| `drawElementImage(element, [sx, sy, sw, sh,] dx, dy[, dw, dh][, options])` | `CanvasRenderingContext2D` | Draw a child element. Keeps its DOM geometry in sync unless `{preserveElementGeometry: true}` |
-| `texElementSubImage2D(target, level, x, y, element, config?)`| `WebGL(2)RenderingContext` | Copy a child element into an already allocated texture                                            |
-| `drawElementImageToTexture({source}, {texture, size?})`      | `GPUQueue`                 | Copy a child element into a WebGPU texture                                                        |
-
-`updateElementGeometry`'s `canvasClip` option is accepted but not implemented.
-
-#### Legacy API (Chromium 138–154, three.js r184–r187)
-
-Still supported, so existing pages and older three.js keep working:
-
-| API                                            | Target                     | Description                                                       |
-|------------------------------------------------|----------------------------|-------------------------------------------------------------------|
-| `layoutsubtree`                                | `HTMLCanvasElement`        | Old name of `content="drawable"`                                  |
-| `getElementTransform(element, drawTransform)`  | `HTMLCanvasElement`        | CSS transform to align a DOM overlay with the drawn position      |
-| `drawElementImage(element, x, y)`              | `CanvasRenderingContext2D` | On `layoutsubtree` canvases, returns a `DOMMatrix` and does not move the element |
-| `texElementImage2D(target, level, …, element)` | `WebGLRenderingContext`    | Allocate and upload a child element as a WebGL texture            |
-| `copyElementImageToTexture(element, …, dest)`  | `GPUQueue`                 | Upload a child element as a WebGPU texture                        |
-
-## API
-
-### `installHtmlInCanvasPolyfill(options?)`
-
-Installs the polyfill on all `<canvas content="drawable">` (and legacy `<canvas layoutsubtree>`) elements. Safe to call multiple times — it's idempotent.
-
-| Option       | Type      | Default | Description                                                                                |
-|--------------|-----------|---------|--------------------------------------------------------------------------------------------|
-| `force`      | `boolean` | `false` | Install even if the native API is already present. Also activates when `?polyfillHIC` is in the URL. |
-| `pageStyles` | `string`  | —       | Additional CSS to inline into the rasterised SVG.                                           |
-| `animations` | `boolean` | `true` | Repaint children while a CSS animation runs (up to ~30 fps). Turn off to save CPU with heavy animated content. Script-tag users: set `window.__HIC_ANIMATIONS__ = false` before the polyfill loads. |
-
-### `uninstallHtmlInCanvasPolyfill()`
-
-Cleanly removes the polyfill, restoring all patched prototypes, tearing down canvas states, and disconnecting observers.
-
-### `getHtmlRenderer()`
-
-Returns the internal `HtmlRenderer` instance used by the polyfill. Useful for advanced operations:
-
-```js
-import { getHtmlRenderer } from 'three-html-render/polyfill'
-getHtmlRenderer().invalidatePageStylesCss()  // re-collect page styles after a runtime change
-```
-
-### `HTMLTexture(element, …)`
-
-Drop-in replacement for `THREE.HTMLTexture` (three.js >= 0.184).
-
-- **three.js >= 0.184:** this *is* the native class — re-exported unchanged. `texture.image === element`, and three.js's own `WebGLTextures.setTexture2D` handles the upload (via `texElementImage2D` on r184–r187, and `texElementSubImage2D` once mrdoob/three.js#34732 lands, expected in r188).
-- **three.js 0.150–0.183:** a fallback subclass. On every `paint` event from the parent canvas it calls `captureElementImage(element)` and assigns the resulting 2D canvas to `texture.image`. three.js's standard upload path handles it from there — `flipY`, colour space, state tracking all correct. The original element is kept in `texture._sourceElement` so the interaction managers can find it.
-
-Requirement on the fallback path: append the element to a `<canvas content="drawable">` **before** constructing the texture. (Native `HTMLTexture` auto-appends from inside three.js's upload branch; we can't hook that on older versions.)
-
-**three.js r184–r187 on Chromium 155+:** these versions use the pre-155 API (`layoutsubtree`, `texElementImage2D`), which Chromium 155+ no longer ships, so their `HTMLTexture` only works through the polyfill there. Force it when the browser lacks that API (three.js versions with mrdoob/three.js#34732, expected in r188, use the current API and need only the usual check):
-
-```js
-if ( ! ( 'texElementImage2D' in WebGL2RenderingContext.prototype ) ) {
-  installHtmlInCanvasPolyfill( { force: true } )
-}
-```
-
-The same applies to the fallback path on three.js < 0.184, which needs `captureElementImage()` to return a canvas.
-
-### `InteractionManager`
-
-Port of `three/addons/interaction/InteractionManager.js`. Positions the HTML element of each registered mesh's `HTMLTexture` once per frame, so the browser dispatches pointer events natively to the real HTML. Uses `canvas.updateElementGeometry()` when available (Chromium 155+ or this polyfill), and a CSS `matrix3d` transform otherwise.
-
-```ts
-const im = new InteractionManager()
-im.connect(renderer, camera)
-im.add(mesh)
-// in your animate loop:
-im.update()
-```
-
-| Method | Description |
-|---|---|
-| `connect(renderer, camera)` | Store the canvas + camera. |
-| `add(...objects)` | Register one or more meshes. |
-| `remove(...objects)` | Unregister. |
-| `update()` | Recompute the matrix3d for every registered mesh. Call once per frame. |
-| `disconnect()` | Release all references. |
-
-Math is `viewport × projection × view × world × pixelToLocal`, identical to upstream. Only change: looks up the element as `texture._sourceElement ?? texture.image` so it works both with native `HTMLTexture` and the fallback.
-
-### `RaycastInteractionManager`
-
-Alternative to `InteractionManager` that supports every face of a box and any curved surface with a single DOM element. Event-driven, not frame-driven.
-
-```ts
-const im = new RaycastInteractionManager()
-im.connect(renderer, camera)
-im.add(mesh)
-// no update() call required
-```
-
-On each `pointermove` / `pointerdown` on the canvas it raycasts registered meshes, reads `intersects[0].uv`, and translates the mesh's element so its `(uv.x * w, (1 - uv.y) * h)` pixel lands on the pointer. Other managed elements are parked off-screen so stale hover / misrouted clicks don't happen. Clicks, focus, text selection, image drag — all native DOM.
-
-Based on Jake Archibald's [curved-markup](https://github.com/jakearchibald/random-stuff/blob/main/apps/curved-markup/src/App/index.tsx) demo.
-
-| Method | Description |
-|---|---|
-| `connect(renderer, camera)` | Attach `pointermove` and `pointerdown` listeners to `renderer.domElement`. |
-| `add(...objects)` / `remove(...objects)` | Register / unregister meshes. |
-| `update()` | No-op. Kept for API parity. |
-| `disconnect()` | Detach listeners. |
-
-### `InteractionManagerStandalone`
-
-The `InteractionManager` math without the three.js dependency. Works with any renderer — raw WebGL, WebGPU, Canvas 2D.
-
-```ts
-const overlay = new InteractionManagerStandalone()
-overlay.connect(canvas, projectionMatrix, viewMatrix)  // raw Float32Arrays
-overlay.add(element, worldMatrix, { x, y, z }, localMaxZ)
-
-// per frame:
-overlay.setProjectionMatrix(projectionMatrix)
-overlay.setViewMatrix(viewMatrix)
-overlay.update()
-```
-
-Accepts `Float32Array` or `number[]` for every matrix. `localSize` is the mesh's local-space size; `localMaxZ` is `boundingBox.max.z` for the face you want the element to land on.
-
-Extra over the three.js version: backface culling — when a face's normal points away from the camera the element is given `display: none` and `pointer-events: none`.
-
-## Browser support
-
-| Browser | Support | Method |
-|---|---|---|
-| Chrome, Edge | Full | Polyfill (SVG foreignObject) |
-| Safari, iOS Safari | Full | Polyfill |
-| Firefox | Full | Polyfill |
-| Android Chrome / WebView | Full | Polyfill |
-| Chrome 155+ with HTML-in-Canvas enabled | Native | Polyfill steps aside (`?polyfillHIC` forces it) |
-
-The HTML-in-Canvas API is a [WICG proposal](https://github.com/WICG/html-in-canvas) implemented in Chromium (the API above from Chromium 155). This polyfill ensures your code works today and transparently uses the native fast-path the moment a browser ships it.
-
-## Known limitations
-
-- Textarea internal scroll isn't reflected in the texture (content renders at scroll offset 0).
-- `contenteditable` elements don't get caret / selection rendering.
-- Dynamic stylesheets added after the polyfill installs need `getHtmlRenderer().invalidatePageStylesCss()` to be picked up.
-- `:visited` cannot be polyfilled (browser privacy restriction).
-- Some CSS features render slightly differently inside SVG foreignObject (form-control appearance, `color-scheme`).
-- The polyfill floors fractional font sizes, line heights, vertical margins, padding and borders on canvas children (written inline when a child is attached) to prevent sub-pixel drift between texture and DOM overlay. Heights are left alone. Set `window.__HIC_MUTATE_DOM__ = false` before installing to disable this.
-- A CSS animation is drawn into the texture when it is the only CSS animation on its element; it repaints at up to ~30 fps while it runs and the canvas is rendered (`animations: false` turns this off). CSS transitions jump to their end state; Web Animations (`el.animate()`), scroll-driven animations, `::before`/`::after` animations and elements with several CSS animations at once are not animated in the texture.
-
-## How it works
-
-1. The polyfill moves `<canvas>` children into an off-screen host div, and rasterises them via `<svg><foreignObject>` → `<img>` → 2D canvas.
-2. CSS pseudo-classes (`:hover`, `:focus`, `:active`, `:focus-visible`, `:focus-within`) are rewritten to real classes (`.pseudo-hover`, …) and injected into the SVG stylesheet. Mouse / focus / pointer events on the host overlay toggle those classes.
-3. Input caret and text selection are measured from the live DOM and injected as positioned `<div>` elements into the SVG clone.
-4. `requestPaint` / `onpaint` let the consumer control when rasterisation happens (rAF-coalesced).
-5. An interaction manager (matrix3d or raycast) positions the DOM overlay so the browser handles hit-testing natively.
-6. Each frame the texture is uploaded through the best available WebGL / WebGPU path.
+The [three.js guide](./docs/three.md) covers the full setup, raycast interaction on every face of a mesh, renderers without three.js, and the polyfill check that three.js r184–r187 need on newer Chrome.
 
 ## Examples
 
-| Example | Live | Description |
+<table>
+  <tr>
+    <td width="33%"><a href="https://repalash.com/three-html-render/examples/three-html-webgpu.html"><img src="docs/images/three-cube.webp" alt="An HTML page with text, an image and a form wrapped around a rounded 3D cube"></a><br><b>three-html</b>: three.js <code>HTMLTexture</code> on WebGL and WebGPU</td>
+    <td width="33%"><a href="https://repalash.com/three-html-render/examples/three-html-raycast.html"><img src="docs/images/raycast.webp" alt="An HTML panel on a 3D box with an input field and button"></a><br><b>raycast</b>: every face clickable, works with OrbitControls</td>
+    <td width="33%"><a href="https://repalash.com/three-html-render/examples/focus-ring.html"><img src="docs/images/focus-ring.webp" alt="A dark sign-up form whose focused input has a glowing orange WebGL focus ring"></a><br><b>focus-ring</b>: a WebGL shader glowing around the focused input</td>
+  </tr>
+  <tr>
+    <td><a href="https://repalash.com/three-html-render/examples/webgpu-jelly-slider/index.html"><img src="docs/images/jelly-slider.webp" alt="A glossy jelly-like slider rendered with WebGPU, with an HTML readout inside"></a><br><b>jelly-slider</b>: WebGPU with <code>drawElementImageToTexture</code></td>
+    <td><a href="https://repalash.com/three-html-render/examples/webGL-text-input.html"><img src="docs/images/webgl-cube.webp" alt="A spinning cube with an HTML form on each face, rendered with raw WebGL"></a><br><b>webGL-text-input</b>: raw WebGL, a form on each face</td>
+    <td><a href="https://repalash.com/three-html-render/examples/complex-text.html"><img src="docs/images/complex-text.webp" alt="Rotated HTML text with bold, RTL, vertical writing, an image and inline SVG drawn into a 2D canvas"></a><br><b>complex-text</b>: RTL, vertical text, images and SVG in 2D</td>
+  </tr>
+</table>
+
+Also: WebXR VR and AR panels, three.js 0.164 through the fallback texture, a 2D form with caret and selection, a CSS pie chart, and a [benchmark](https://repalash.com/three-html-render/examples/benchmark.html). [All examples →](./docs/examples.md)
+
+## Features
+
+- **Interactive.** `:hover`, `:focus`, `:active`, `:focus-visible` and `:focus-within` render on 3D surfaces; input carets, text selection and page-level selection show up in the texture.
+- **Animated.** CSS keyframe animations (spinners, pulses, gradient shifts) play in the texture at up to ~30 fps. Transitions show their end state.
+- **Every renderer.** 2D canvas, raw WebGL / WebGL2, WebGPU, and three.js (`WebGLRenderer` and `WebGPURenderer`).
+- **three.js helpers.** A drop-in `HTMLTexture` (re-exports three's class on r184+, falls back on three 0.150–0.183) and three interaction managers: per-face `matrix3d`, raycast for any surface, and a standalone one without three.js. See the [three.js guide](./docs/three.md).
+- **Browser extension.** Chrome and Safari extensions that polyfill any page ([extension/README.md](./extension/README.md)).
+
+## Browser support
+
+| Browser | HTML-in-Canvas | Notes |
 |---|---|---|
-| [three-html](examples/three-html.html) | [Live](https://repalash.com/three-html-render/examples/three-html.html) | Direct port of three.js's `webgl_materials_texture_html`. |
-| [three-html-raycast](examples/three-html-raycast.html) | [Live](https://repalash.com/three-html-render/examples/three-html-raycast.html) | `RaycastInteractionManager` — every face interactive. OrbitControls coexistence. |
-| [three-html-webgpu](examples/three-html-webgpu.html) | [Live](https://repalash.com/three-html-render/examples/three-html-webgpu.html) | WebGPU backend. |
-| [three-html-webgpu-raycast](examples/three-html-webgpu-raycast.html) | [Live](https://repalash.com/three-html-render/examples/three-html-webgpu-raycast.html) | WebGPU + raycast + OrbitControls. |
-| [three-html-legacy](examples/three-html-legacy.html) | [Live](https://repalash.com/three-html-render/examples/three-html-legacy.html) | Same user code on three.js 0.164 (predates native `HTMLTexture`). Exercises the fallback. |
-| [three-dragon](examples/three-dragon.html) | [Live](https://repalash.com/three-html-render/examples/three-dragon.html) | Scrollable HTML behind a transmissive glass dragon. |
-| [webxr-vr](examples/webxr-vr.html) | [Live](https://repalash.com/three-html-render/examples/webxr-vr.html) | Four floating glass panels in VR. |
-| [webxr-ar](examples/webxr-ar.html) | [Live](https://repalash.com/three-html-render/examples/webxr-ar.html) | AR panel anchored to a real-world surface (requires ARCore). |
-| [focus-ring](examples/focus-ring.html) | [Live](https://repalash.com/three-html-render/examples/focus-ring.html) | WebGL focus-glow shader reading from the HTML texture. By Matt Rothenberg. |
-| [webGL-text-input](examples/webGL-text-input.html) | [Live](https://repalash.com/three-html-render/examples/webGL-text-input.html) | Multi-face cube with `InteractionManagerStandalone` — no three.js. |
-| [jelly-slider](examples/webgpu-jelly-slider/index.html) | [Live](https://repalash.com/three-html-render/examples/webgpu-jelly-slider/index.html) | WebGPU sample using `drawElementImageToTexture`. |
-| [webGL](examples/webGL.html) | [Live](https://repalash.com/three-html-render/examples/webGL.html) | Basic gl-matrix WebGL scene. |
-| [complex-text](examples/complex-text.html) | [Live](https://repalash.com/three-html-render/examples/complex-text.html) | RTL, vertical writing modes, emoji, inline SVG / images. |
-| [text-input](examples/text-input.html) | [Live](https://repalash.com/three-html-render/examples/text-input.html) | 2D form with caret and selection. |
-| [pie-chart](examples/pie-chart.html) | [Live](https://repalash.com/three-html-render/examples/pie-chart.html) | CSS `conic-gradient` + SVG labels composited into a 2D canvas. |
+| Chrome 157+ (desktop and Android) | Native | The polyfill steps aside. Add `?polyfillHIC` to the URL (or pass `force: true`) to use the polyfill anyway. three.js r184–r187 [need it forced](./docs/three.md#threejs-r184r187-on-newer-chrome). |
+| Older Chrome, and other Chromium browsers without the API | Polyfill | |
+| Safari, iOS Safari | Polyfill | |
+| Firefox | Polyfill | Native checkboxes, radio buttons and range slider tracks don't appear in the texture (they still work). |
 
-## Integration
+Checked with Chrome 160 (native and polyfill), Chrome 156 (polyfill, macOS GPU), WebKit 27, and Firefox 157 (2D canvas only). The polyfill needs SVG `foreignObject` rendering, which all current browsers have.
 
-Works with vanilla three.js (>= 0.150.0). The functionality is also built into [threepipe](https://threepipe.org) ([GitHub](https://github.com/repalash/threepipe)) and [kite3d](https://kite3d.dev) as plugins — manual integration isn't needed when using those frameworks.
+Rendering through `foreignObject` has a few limits, such as CSS transitions, textarea scroll, `contenteditable` carets and `:visited`. See [Known limitations](./docs/how-it-works.md#known-limitations).
 
-For React Three Fiber or another three.js framework, refer to their documentation.
+## Performance
 
-## Browser extension
+With either implementation, static HTML costs nothing after the first paint: the texture is an ordinary texture until the HTML changes. The difference is in updates. Native Chrome paints a change in the same frame. The polyfill serialises the element, rasterises it as an SVG image and delivers it a frame or more later.
 
-Chrome and Safari extensions are included to polyfill any page. See [extension/README.md](./extension/README.md) for build and installation instructions.
+| | Simple card (8 elements, 360 × 240) | Complex dashboard (1,148 elements, 1024 × 1024) |
+|---|---|---|
+| Static HTML, camera moving | 60 fps | 60 fps |
+| Content changing every frame | 60 updates/s | 50 updates/s |
+| `requestPaint()` every frame, nothing changed | 60 fps | 60 fps |
+| DOM change → texture, polyfill | 19 ms | 35 ms |
+| DOM change → texture, native | < 1 ms (same frame) | ~1 ms (same frame) |
+
+<sub>0.2.1 at 2× pixel ratio. Everything except the native row: the polyfill on an Apple M4 Pro, Chrome 156. Native row: Chrome 160 with software rendering; native hasn't been measured on a GPU yet.</sub>
+
+Side by side in Chrome 160 with software rendering, both updated the complex dashboard about 12 times a second. With nothing changed, the polyfill skipped the work (37 fps) while native Chrome repainted every time (13 fps).
+
+In practice, the polyfill is fast enough for forms, menus, dashboards and HUDs. For large HTML that changes every frame, or text that has to follow the pointer exactly, expect the polyfill to lag. [Method, full results and tips →](./docs/performance.md)
+
+## Documentation
+
+| | |
+|---|---|
+| [API reference](./docs/api.md) | Package exports, every polyfilled method (current and legacy), polyfill options |
+| [three.js guide](./docs/three.md) | `HTMLTexture`, `InteractionManager`, `RaycastInteractionManager`, `InteractionManagerStandalone` |
+| [How it works](./docs/how-it-works.md) | The rasterisation pipeline and known limitations |
+| [Performance](./docs/performance.md) | Benchmark method, full results, tips |
+| [Examples](./docs/examples.md) | Every demo, with live links |
+| [Browser extension](./extension/README.md) | Build and install the Chrome and Safari extensions |
+| [Changelog](./CHANGELOG.md) | Release notes |
+
+The polyfill is also built into [threepipe](https://threepipe.org) ([GitHub](https://github.com/repalash/threepipe)) and [kite3d](https://kite3d.dev) as plugins.
 
 ## Development
 
 ```bash
-npm run dev              # dev server (demos at localhost:5173)
+npm run dev              # demo site with hot reload, on port 5173
 npm run build            # library build (ESM + IIFE + .d.ts)
-npm run build:demo       # demo site build (for GitHub Pages)
+npm run build:demo       # demo site build (GitHub Pages)
 npm run build:extension  # browser extension build
 npm run typecheck        # TypeScript check
 ```
 
+Contributions are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md).
+
 ## License
 
 [MIT](./LICENSE)
-
-## Contributing
-
-Contributions welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup and guidelines.
