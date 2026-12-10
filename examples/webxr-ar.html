@@ -17,7 +17,9 @@
 </script>
 <script type="module">
   import { installHtmlInCanvasPolyfill } from '/src/htmlInCanvasPolyfill.ts';
-  installHtmlInCanvasPolyfill();
+  // three.js r184's HTMLTexture calls the old 6-argument texElementImage2D,
+  // which Chrome 157+ no longer has: force the polyfill unless it's there.
+  if (WebGL2RenderingContext.prototype.texElementImage2D?.length !== 6) installHtmlInCanvasPolyfill({force: true});
 </script>
 <style>
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -253,7 +255,8 @@
 <script type="module">
 import * as THREE from 'three';
 import { ARButton } from 'three/examples/jsm/webxr/ARButton.js';
-import { ThreeHTMLRenderer } from '/src/threeHTMLRenderer.ts';
+import { HTMLTexture } from '/src/htmlTexture.ts';
+import { InteractionManager } from '/src/interactionManager.ts';
 
 // ── Toggle buttons ──
 document.querySelectorAll('.toggle').forEach(btn => {
@@ -293,11 +296,13 @@ reticle.matrixAutoUpdate = false;
 reticle.visible = false;
 scene.add(reticle);
 
-// ── HTML renderer ──
-const htmlRenderer = new ThreeHTMLRenderer();
-htmlRenderer.connect(canvas, camera, renderer);
+// ── HTML → three.js wiring ──
 const panelElement = document.getElementById('ar-panel');
-htmlRenderer.addObject(panelElement, panelMesh);
+panelMesh.material.map = new HTMLTexture(panelElement);
+panelMesh.material.needsUpdate = true;
+const interactions = new InteractionManager();
+interactions.connect(renderer, camera);
+interactions.add(panelMesh);
 
 // ── AR Button ──
 const arOverlay = document.getElementById('ar-overlay');
@@ -379,7 +384,7 @@ renderer.setAnimationLoop((timestamp, frame) => {
   canvas.requestPaint();
   // Keep the panel's DOM box on the mesh (in AR and in the preview) so the
   // browser hit-tests it where it is drawn.
-  htmlRenderer.update();
+  interactions.update();
   renderer.render(scene, camera);
 });
 

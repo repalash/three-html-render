@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+- **Breaking:** `ThreeHTMLRenderer` and `HtmlOverlayRenderer` (legacy API from 0.1.x, deprecated in 0.2.0). Use `HTMLTexture` + `InteractionManager` / `RaycastInteractionManager` / `InteractionManagerStandalone` instead. The `./renderer` package export is gone. `ThreeHTMLRenderer` also stopped pointer and wheel events on the HTML from reaching the canvas; with `OrbitControls`, do that yourself (see the `three-dragon` demo), or clicks go to the canvas. With several `HTMLTexture`s on one canvas on three.js r184–r187, also set `needsUpdate` from a `paint` listener (see the `webxr-vr` demo): three.js only updates the last one.
+
+### Changed
+- The `three-dragon`, `webxr-vr` and `webxr-ar` demos use `HTMLTexture` + `InteractionManager` instead of `ThreeHTMLRenderer`.
+
 ## [0.2.1] - 2026-12-02
 
 ### Added
