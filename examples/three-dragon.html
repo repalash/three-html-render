@@ -307,9 +307,9 @@
 
 <script type="module">
     import {installHtmlInCanvasPolyfill, getHtmlRenderer} from '/src/htmlInCanvasPolyfill.ts'
-    // three.js r184–r187's HTMLTexture needs the pre-Chromium 155 API
-    // (texElementImage2D), so force the polyfill unless the browser still has it.
-    if (!('texElementImage2D' in WebGL2RenderingContext.prototype)) installHtmlInCanvasPolyfill({force: true})
+    // three.js r184's HTMLTexture calls the old 6-argument texElementImage2D,
+    // which Chrome 157+ no longer has: force the polyfill unless it's there.
+    if (WebGL2RenderingContext.prototype.texElementImage2D?.length !== 6) installHtmlInCanvasPolyfill({force: true})
 
     import {sketch} from '/src/codrops-sample.js'
     import {HTMLTexture} from '/src/htmlTexture.ts'
@@ -322,12 +322,22 @@
     hpage.style.width = '1024px'
     hpage.style.height = '1024px'
 
-    bgMesh.material.map = new HTMLTexture(hpage)
-    bgMesh.material.needsUpdate = true
+    // Keep the placeholder image until the HTML is first painted (the polyfill
+    // waits for the images in it).
+    const htmlTexture = new HTMLTexture(hpage)
+    threeCanvas.addEventListener('paint', () => {
+        bgMesh.material.map = htmlTexture
+        bgMesh.material.needsUpdate = true
+    }, {once: true})
 
     const interactions = new InteractionManager()
     interactions.connect(threeRenderer, camera)
     interactions.add(bgMesh)
+
+    // Keep OrbitControls from capturing the pointer (or zooming) when the event
+    // is on the HTML: the capture would send the click to the canvas instead.
+    for (const type of ['pointerdown', 'pointerup', 'pointermove', 'click', 'wheel'])
+        hpage.addEventListener(type, e => e.stopPropagation())
 
     function resize() {
         resizeThree({

@@ -189,8 +189,15 @@ interface RendererEntry {
     lastSvg?: string
 }
 
+// Clones go into a document with no browsing context: a clone made in the
+// live document starts loading its <img>s (and constructs custom elements),
+// and those loads delay the page's load event. With animated children being
+// re-rasterized every frame, that load event would never fire.
+let inertDocument: Document | null = null
+
 async function prepareClone(node: HTMLElement): Promise<HTMLElement> {
-    const clone = node.cloneNode(true) as HTMLElement
+    if (!inertDocument) inertDocument = document.implementation.createHTMLDocument('')
+    const clone = inertDocument.importNode(node, true) as HTMLElement
     syncFormState(node, clone)
     freezeResolvedTextMetrics(node, clone)
     clone.style.removeProperty('transform')
@@ -352,15 +359,52 @@ function escapeXmlAttr(s: string): string {
         .replace(/>/g, '&gt;')
 }
 
+// The one kind of animation a snapshot can show: a single CSS animation on the
+// element itself, on the document timeline. It is drawn by offsetting
+// animation-delay in the clone (see writeDynamicStateInline). Other animations
+// on the same element don't prevent that: transitions show their end state in
+// the clone and Web Animations aren't in it at all. Pseudo-element,
+// scroll-driven and several CSS animations on one element are not drawn.
+function ownCssAnimations(el: Element): CSSAnimation[] {
+    if (typeof el.getAnimations !== 'function' || typeof CSSAnimation === 'undefined') return []
+    return el.getAnimations().filter((a): a is CSSAnimation => {
+        if (!(a instanceof CSSAnimation)) return false
+        const effect = a.effect as KeyframeEffect | null
+        return !!effect && effect.target === el && !effect.pseudoElement
+    })
+}
+
+export function drawableAnimationOf(el: Element): CSSAnimation | null {
+    const own = ownCssAnimations(el)
+    if (own.length !== 1) return null
+    return own[0].timeline === document.timeline ? own[0] : null
+}
+
+/** Whether `root` or a descendant has a running animation a snapshot can show. */
+export function hasDrawableRunningAnimation(root: HTMLElement): boolean {
+    if (typeof root.getAnimations !== 'function') return false
+    for (const anim of root.getAnimations({subtree: true})) {
+        if (anim.playState !== 'running') continue
+        const target = (anim.effect as KeyframeEffect | null)?.target
+        if (target && drawableAnimationOf(target) === anim) return true
+    }
+    return false
+}
+
 function writeDynamicStateInline(src: HTMLElement, dst: HTMLElement) {
     if (src.scrollLeft !== 0 || src.scrollTop !== 0) {
         dst.style.setProperty('--scroll-left', -src.scrollLeft + 'px')
         dst.style.setProperty('--scroll-top', -src.scrollTop + 'px')
     }
 
-    const animations = src.getAnimations()
-    if (animations.length !== 1) return
-    const anim = animations[0]
+    const anim = drawableAnimationOf(src)
+    if (!anim) {
+        // A finished animation without fill-mode forwards leaves the element's
+        // own style, but the clone would restart it from its first keyframe.
+        if (typeof src.getAnimations === 'function' && typeof CSSAnimation !== 'undefined' && !ownCssAnimations(src).length
+            && getComputedStyle(src).animationName !== 'none') dst.style.setProperty('animation', 'none')
+        return
+    }
     const timeMs = typeof anim.currentTime === 'number' ? anim.currentTime : 0
     const delayStr = getComputedStyle(src).animationDelay
     const delaySec = delayStr.endsWith('ms')
@@ -604,9 +648,16 @@ function injectPageSelection(rootSrc: HTMLElement, rootDst: HTMLElement) {
 
 const VERTICAL_PROPS = ['fontSize', 'lineHeight', 'height', 'minHeight', 'maxHeight', 'marginTop', 'marginBottom', 'paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'] as const
 
+// The live DOM gets everything but the box heights: computed `height` is
+// already resolved, so writing it back inline would freeze an auto height at
+// whatever it was when the element was attached (e.g. before an <img> loads,
+// which then overflows and gets cut off). The snapshot clone still gets all of
+// VERTICAL_PROPS, resolved at each rasterization.
+const LIVE_VERTICAL_PROPS = VERTICAL_PROPS.filter(p => p !== 'height' && p !== 'minHeight' && p !== 'maxHeight')
+
 function floorVerticalDimensions(el: HTMLElement) {
     const cs = getComputedStyle(el)
-    for (const prop of VERTICAL_PROPS) {
+    for (const prop of LIVE_VERTICAL_PROPS) {
         const v = parseFloat(cs[prop])
         if (isNaN(v)) continue
         if (v % 1 !== 0) el.style[prop] = Math.floor(v) + 'px'
@@ -628,7 +679,11 @@ function freezeResolvedTextMetrics(src: HTMLElement, dst: HTMLElement) {
         for (const prop of VERTICAL_PROPS) {
             const v = parseFloat(cs[prop])
             if (isNaN(v)) continue
-            dstAll[i].style[prop] = (v % 1 !== 0) ? Math.floor(v) + 'px' : cs[prop]
+            // Box heights stay exact, like the live element (which is no longer
+            // floored); flooring only the clone would shift what is drawn
+            // against where the browser hit-tests.
+            const exact = prop === 'height' || prop === 'minHeight' || prop === 'maxHeight'
+            dstAll[i].style[prop] = (v % 1 !== 0 && !exact) ? Math.floor(v) + 'px' : cs[prop]
         }
     }
 }
@@ -651,11 +706,16 @@ function fetchAsDataUrl(url: string): Promise<string> {
             fr.readAsDataURL(blob)
         }))
     dataUrlCache.set(url, p)
+    // Keep a failure for a while instead of refetching it on every
+    // rasterization (every frame while an animation runs).
     p.catch(() => {
-        if (dataUrlCache.get(url) === p) dataUrlCache.delete(url)
+        setTimeout(() => { if (dataUrlCache.get(url) === p) dataUrlCache.delete(url) }, FAILED_FETCH_RETRY_MS)
     })
     return p
 }
+
+const FAILED_FETCH_RETRY_MS = 10_000
+const warnedImageUrls = new Set<string>()
 
 async function inlineExternalImages(root: HTMLElement): Promise<void> {
     const imgs = Array.from(root.querySelectorAll('img'))
@@ -666,7 +726,10 @@ async function inlineExternalImages(root: HTMLElement): Promise<void> {
             const abs = new URL(src, document.baseURI).href
             img.setAttribute('src', await fetchAsDataUrl(abs))
         } catch (e) {
-            console.warn('[HtmlRenderer] failed to inline img', src, e)
+            if (!warnedImageUrls.has(src)) {
+                warnedImageUrls.add(src)
+                console.warn('[HtmlRenderer] failed to inline img', src, e)
+            }
             img.removeAttribute('src')
         }
     }))

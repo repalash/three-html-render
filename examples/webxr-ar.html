@@ -17,9 +17,9 @@
 </script>
 <script type="module">
   import { installHtmlInCanvasPolyfill } from '/src/htmlInCanvasPolyfill.ts';
-  // three.js r184–r187's HTMLTexture needs the pre-Chromium 155 API
-  // (texElementImage2D), so force the polyfill unless the browser still has it.
-  if (!('texElementImage2D' in WebGL2RenderingContext.prototype)) installHtmlInCanvasPolyfill({force: true});
+  // three.js r184's HTMLTexture calls the old 6-argument texElementImage2D,
+  // which Chrome 157+ no longer has: force the polyfill unless it's there.
+  if (WebGL2RenderingContext.prototype.texElementImage2D?.length !== 6) installHtmlInCanvasPolyfill({force: true});
 </script>
 <style>
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
